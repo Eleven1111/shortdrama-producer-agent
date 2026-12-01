@@ -11,8 +11,8 @@ documentation, and service behaviour remain the property of their respective own
 
 ## 数据来源
 
-`scripts/seedance_corpus.jsonl.gz`、`references/iteration-lessons.md`、
-`references/reference-image-protocol.md`、`references/character_cards_visual.*`、
+`scripts/seedance_corpus.jsonl.gz`、`references/dialects/seedance.md`、
+`references/continuity-av-protocol.md`、`references/character_cards_visual.json`、
 `references/reference_registry.json`、`references/story_level/*` 中的统计结论与写法规律，
 来自对 Higgsfield 平台上两个**公开可访问**项目页面的资产采集与分析：
 
@@ -45,13 +45,13 @@ documentation, and service behaviour remain the property of their respective own
 方向，用以指导 Agent 生成**用户自己的**内容。
 
 Agent 的运行规则明确禁止把源项目的故事、角色、道具或世界观设定搬进用户产出
-（见 `references/iteration-lessons.md` §4 的黑名单、`references/reference-image-protocol.md`
-的边界章节，以及 `AGENTS.md` / `SKILL.md` 的 Boundaries）。
-`character_cards_visual.*` 是**写法教材，不是素材库**。
+（见 `references/dialects/seedance.md` §3 的指纹禁令、`references/continuity-av-protocol.md`
+以及 `AGENTS.md` / `SKILL.md` 的 Boundaries）。
+`character_cards_visual.json` 是**写法教材，不是素材库**。
 
 ## 平台能力信息
 
-`references/platform-capabilities.md` 中标注为 `[官方]` `[报道]` `[未验证]` 的条目，
+`references/dialects/seedance.md` 与 `references/dialects/other-models.md` 中标注为 `[官方]` `[报道]` `[未验证]` 的条目，
 是对公开文档与公开报道的独立整理与归纳，非原文转载。**运行时 UI 与本仓库冲突时，
 一律以平台当前 UI 为准。**
 

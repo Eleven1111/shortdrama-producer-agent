@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """渲染适配层：把「提交一段 prompt → 拿到一个视频文件」这件事收敛到一个接口。
 
-提供三种后端：
+提供五种后端：
   dry      —— 不调任何 API，产出占位结果。用于验证整条管道跑通（默认）。
   ark      —— 火山方舟 Seedance（环境变量 ARK_API_KEY）。
+  omni     —— Gemini Omni 1.2 Flash 本地 CLI 桥（环境变量 OMNI_GENERATE_SCRIPT，默认 360p 预览）。
+  h3       —— MiniMax H3 Colab CLI 桥（环境变量 H3_RENDER_SCRIPT，默认 L4 GPU）。
   manual   —— 人工在平台粘 prompt、把成片放进 out/videos/<job_id>.mp4，脚本负责登记与校验。
 
 刻意不内置任何绕过鉴权的路径。没有凭据就用 manual —— 慢，但不滥用他人配额。
 """
-import hashlib, json, os, shutil, tempfile, time, urllib.request
+import hashlib, json, os, shutil, subprocess, sys, tempfile, time, urllib.request
 
 ARK_ENDPOINT = 'https://ark.cn-beijing.volces.com/api/v3/contents/generations/tasks'
 
@@ -129,7 +131,101 @@ def render_manual(prompt, tag, outdir, **kw):
             'note': None if exists else '请把成片保存为 %s' % path}
 
 
-BACKENDS = {'dry': render_dry, 'ark': render_ark, 'manual': render_manual}
+def render_omni(prompt, tag, outdir, ratio='9:16', duration=10, resolution='360p',
+                generate_script=None, **kw):
+    """Gemini Omni 1.2 Flash CLI 桥（原子检查点防重复付费提交）。"""
+    script = generate_script or os.environ.get('OMNI_GENERATE_SCRIPT')
+    if not script or not os.path.isfile(script):
+        raise RenderError('缺少 OMNI_GENERATE_SCRIPT（指向 gemini-omni-flash-api 的 generate_video.py）')
+    if not os.environ.get('GEMINI_API_KEY'):
+        raise RenderError('缺少 GEMINI_API_KEY')
+
+    config = {'ratio': ratio, 'duration': int(duration), 'resolution': resolution}
+    jid = _job_id(prompt, tag, config)
+    journal_dir = os.path.join(outdir, 'omni-tasks')
+    os.makedirs(journal_dir, exist_ok=True)
+    checkpoint = os.path.join(journal_dir, jid + '.json')
+    out_video = os.path.join(outdir, 'videos', '%s.mp4' % jid)
+    base = {'job_id': jid, 'backend': 'omni', 'config': config, 'video': None}
+
+    if os.path.exists(checkpoint):
+        with open(checkpoint, encoding='utf-8') as f:
+            saved = json.load(f)
+        if saved.get('status') == 'ok' and saved.get('video') and os.path.isfile(saved['video']):
+            return saved
+        if saved.get('status') == 'submitting':
+            raise RenderError('上次 Omni 提交状态未知，请人工核对后再清理检查点：%s' % checkpoint)
+
+    os.makedirs(os.path.dirname(out_video), exist_ok=True)
+    write_json(checkpoint, {**base, 'status': 'submitting'})
+    cmd = [
+        sys.executable, script, prompt,
+        '--aspect-ratio', ratio, '--duration', str(int(duration)),
+        '--resolution', resolution, '--output', out_video,
+    ]
+    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    if proc.returncode != 0 or not os.path.isfile(out_video):
+        res = {**base, 'status': 'failed', 'error': (proc.stderr or proc.stdout).strip()[:400]}
+        write_json(checkpoint, res)
+        return res
+    res = {**base, 'status': 'ok', 'video': out_video}
+    write_json(checkpoint, res)
+    return res
+
+
+def render_h3(prompt, tag, outdir, image=None, duration=10, gpu='L4',
+              render_script=None, **kw):
+    """MiniMax H3 Colab CLI 桥（原子检查点防重复付费提交）。"""
+    script = render_script or os.environ.get('H3_RENDER_SCRIPT')
+    if not script or not os.path.isfile(script):
+        raise RenderError('缺少 H3_RENDER_SCRIPT（指向 h3_render.py）')
+    if not image or not os.path.isfile(image):
+        raise RenderError('MiniMax H3 Ref2VA 需要存在的 --image 参考图路径')
+
+    config = {'image': os.path.basename(image), 'duration': int(duration), 'gpu': gpu}
+    jid = _job_id(prompt, tag, config)
+    journal_dir = os.path.join(outdir, 'h3-tasks')
+    os.makedirs(journal_dir, exist_ok=True)
+    checkpoint = os.path.join(journal_dir, jid + '.json')
+    out_video = os.path.join(outdir, 'videos', '%s.mp4' % jid)
+    prompt_file = os.path.join(outdir, 'prompts', '%s.txt' % jid)
+    base = {'job_id': jid, 'backend': 'h3', 'config': config, 'video': None}
+
+    if os.path.exists(checkpoint):
+        with open(checkpoint, encoding='utf-8') as f:
+            saved = json.load(f)
+        if saved.get('status') == 'ok' and saved.get('video') and os.path.isfile(saved['video']):
+            return saved
+        if saved.get('status') == 'submitting':
+            raise RenderError('上次 H3 提交状态未知，请核对 Colab 会话后再清理检查点：%s' % checkpoint)
+
+    os.makedirs(os.path.dirname(out_video), exist_ok=True)
+    os.makedirs(os.path.dirname(prompt_file), exist_ok=True)
+    with open(prompt_file, 'w', encoding='utf-8') as f:
+        f.write(prompt)
+    write_json(checkpoint, {**base, 'status': 'submitting'})
+    cmd = [
+        sys.executable, script,
+        '--image', image, '--prompt', prompt_file,
+        '--out', out_video, '--seconds', str(int(duration)), '--gpu', gpu,
+    ]
+    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    if proc.returncode != 0 or not os.path.isfile(out_video):
+        res = {**base, 'status': 'failed', 'error': (proc.stderr or proc.stdout).strip()[:400]}
+        write_json(checkpoint, res)
+        return res
+    res = {**base, 'status': 'ok', 'video': out_video}
+    write_json(checkpoint, res)
+    return res
+
+
+BACKENDS = {
+    'dry': render_dry,
+    'ark': render_ark,
+    'omni': render_omni,
+    'h3': render_h3,
+    'manual': render_manual,
+}
 
 
 def render(prompt, tag, outdir, backend='dry', **kw):

@@ -14,6 +14,7 @@
 #   ./install.sh --update                 # git-pull update existing installs
 #   ./install.sh --target repo --repo ~/myproject   # repo-scoped install
 #   ./install.sh --from-local <dir>       # copy from local dir instead of git clone
+#   ./install.sh --link                   # symlink targets to this local repo (SSOT, no drift)
 #
 # No dependencies beyond bash, git, and (for clone) network access.
 
@@ -25,11 +26,12 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 TARGETS=""
 UPDATE=0
+LINK=0
 FROM_LOCAL=""
 REPO_DIR=""
 
 usage() {
-  sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '2,21p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
   exit 0
 }
 
@@ -37,6 +39,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --target) TARGETS="$2"; shift 2 ;;
     --update) UPDATE=1; shift ;;
+    --link) LINK=1; shift ;;
     --from-local) FROM_LOCAL="$2"; shift 2 ;;
     --repo) REPO_DIR="$2"; shift 2 ;;
     --help|-h) usage ;;
@@ -77,6 +80,24 @@ dest_path() {
 install_one() {
   local t="$1" dest; dest="$(dest_path "$t")"
   echo "==> [$t] -> $dest"
+
+  if [[ "$LINK" -eq 1 ]]; then
+    local src="${FROM_LOCAL:-$SCRIPT_DIR}"
+    mkdir -p "$(dirname "$dest")"
+    if [[ -L "$dest" ]]; then
+      rm "$dest"
+    elif [[ -d "$dest" ]]; then
+      local bak_root bak
+      bak_root="$(dirname "$(dirname "$dest")")/skill-backups"
+      mkdir -p "$bak_root"
+      bak="$bak_root/$NAME.$(date +%Y%m%d%H%M%S)"
+      mv "$dest" "$bak"
+      echo "    ℹ️  backed up existing copy -> $bak"
+    fi
+    ln -s "$src" "$dest"
+    echo "    ✅ symlinked -> $src"
+    return
+  fi
 
   if [[ "$UPDATE" -eq 1 && -d "$dest" ]]; then
     # An explicit --from-local wins over `git pull`: the caller named a source, honour it.
