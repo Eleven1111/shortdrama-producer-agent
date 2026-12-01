@@ -166,12 +166,14 @@ if __name__ == '__main__':
     ap.add_argument('--prepare', action='store_true')
     ap.add_argument('--render', action='store_true')
     ap.add_argument('--sheet', action='store_true')
-    ap.add_argument('--backend', default='dry', choices=['dry', 'manual', 'ark'])
+    ap.add_argument('--backend', default='dry', choices=['dry', 'manual', 'ark', 'omni', 'h3'])
     ap.add_argument('--limit', type=int)
     ap.add_argument('--out-dir', help='单次实验的独立目录，默认 out/')
     ap.add_argument('--model', help='模型 ID 或推理接入点')
     ap.add_argument('--ratio', choices=('16:9', '9:16', '1:1', '4:3', '3:4', '21:9', 'adaptive'))
     ap.add_argument('--duration', type=int, help='单次生成时长（秒）')
+    ap.add_argument('--resolution', default='360p', help='Omni 后端分辨率（默认 360p 金丝雀预览）')
+    ap.add_argument('--image', help='MiniMax H3 Ref2VA 参考图路径')
     a = ap.parse_args()
     if a.out_dir:
         OUT = os.path.abspath(a.out_dir)
@@ -181,6 +183,10 @@ if __name__ == '__main__':
         if a.limit is not None and a.limit < 1:
             ap.error('--limit 必须是正整数')
         config = {'model': a.model, 'ratio': a.ratio, 'duration': a.duration}
+        if a.backend == 'omni':
+            config['resolution'] = a.resolution
+        elif a.backend == 'h3' and a.image:
+            config['image'] = a.image
         if a.backend != 'dry' and (not a.model or not a.ratio or not a.duration or a.duration < 1):
             ap.error('实际渲染须指定 --model、--ratio 和正整数 --duration')
         do_render(a.backend, a.limit, config if a.backend != 'dry' else None)
