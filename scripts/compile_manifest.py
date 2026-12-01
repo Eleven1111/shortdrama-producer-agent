@@ -258,11 +258,15 @@ def main() -> int:
     ap.add_argument("--json", action="store_true", help="输出编译摘要 JSON")
     args = ap.parse_args()
 
-    src = pathlib.Path(args.input).read_text(encoding="utf-8", errors="replace")
-    manifest = compile_bundle(
-        src, pathlib.Path(args.out_dir),
-        title=args.title, default_ref=args.default_ref, omni_resolution=args.omni_resolution,
-    )
+    try:
+        src = pathlib.Path(args.input).read_text(encoding="utf-8", errors="replace")
+        manifest = compile_bundle(
+            src, pathlib.Path(args.out_dir),
+            title=args.title, default_ref=args.default_ref, omni_resolution=args.omni_resolution,
+        )
+    except (OSError, ValueError) as exc:
+        print(f"[ERROR] {exc}", file=sys.stderr)
+        return 1
     if args.json:
         print(json.dumps(manifest, ensure_ascii=False, indent=2))
     else:

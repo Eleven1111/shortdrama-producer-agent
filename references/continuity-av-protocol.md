@@ -34,7 +34,7 @@
 | 阶梯 | 锁音机制 | 适配平台 / 工具 |
 |---|---|---|
 | **Voice Rung 1（原生声纹绑定）** | 平台角色实体预设音色，或参考音频槽绑定唯一干声样本 | Google Flow (`gflow character create --voice`) · Seedance 2.5 (`@Audio N`) · MiniMax H3 (`<Audio N>` + `(S1)`) · Kling 3/4 Elements |
-| **Voice Rung 2（外部统一 TTS + 对位替换）** | 用固定 `<VOICE_ID>`（如 `gemini-3.8-flash-tts` / `gflow narrate` / `media-use`）整片统配干声，静音原片（`-an`），按 `atempo ∈ [0.90, 1.06]` 唇动对位混音 | Gemini Omni 1.2 中文口播闭环（详见 `references/dialects/gemini-omni.md` §5）或任何音色漂移的后期抢救 |
+| **Voice Rung 2（外部统一 TTS + 对位替换）** | 用固定 `<VOICE_ID>`（如 `gemini-3.8-flash-tts` / `gflow narrate` / `media-use`）整片统配干声，静音原片（`-an`），按 `atempo ∈ [0.90, 1.06]` 唇动对位混音 | Gemini Omni 1.2 中文口播闭环（详见 `references/dialects/gemini-omni.md` §4）或任何音色漂移的后期抢救 |
 | **Voice Rung 3（纯文本音色规格块 · 兜底）** | 固定写明年龄/音区/质地/咬字/节奏规格并逐镜复制 | 仅无音频槽且不走后期配音时使用；**交付须显式标注「跨镜声线存在漂移风险」** |
 
 **通用声音纪律**：
