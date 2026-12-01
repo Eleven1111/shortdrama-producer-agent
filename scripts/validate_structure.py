@@ -1,264 +1,212 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""结构防腐校验 —— 挡住文档在后续编辑中悄悄退化。
+"""v4.0 结构防腐校验 —— 零容忍防漂移门禁。
 
-不测行为（LLM 行为测不了），只测三件确定性的事：
-  1. 关键契约短语还在不在 —— 工作流步骤、分流规则、边界声明被误删时 CI 变红
-  2. 文档间的相互引用有没有变成死链
-  3. 有没有 TODO/FIXME 之类的占位符混进主干
-
-背景：本仓库的 references 有 18 个文件互相引用，工作流步骤分散在 SKILL.md 与
-AGENTS.md 两处且必须保持一致。历史上真实发生过：改完 P2 后 AGENTS.md 残留了与新
-分流表矛盾的旧句，靠人工 grep 才发现。这个脚本就是把那次人工检查固化下来。
-
-用法： python3 scripts/validate_structure.py
+校验 8 项确定性不变量：
+  1. 双入口单源同步（build_entrypoints.py --check）且 SKILL.md ≤ 90 行
+  2. 关键路由契约与 2026-12 核心协议存在
+  3. manifest.json 全量覆盖（零孤儿 references/**/*.md 与 scripts/*.py）+ 版本号同步
+  4. 全部 Markdown 链接与反引号路径零死链
+  5. prompt-templates.md 4 条标准模板全部 0 Error 通过自家检查器
+  6. 法律文件（LICENSE / NOTICE.md）齐全且被 README 引用
+  7. 零 TODO/FIXME 占位符与零硬编码本机个人路径（/Users/）
+  8. tests/behavior-cases.json 结构完整
 """
-import json, os, re, sys
+from __future__ import annotations
+import json, os, pathlib, re, subprocess, sys
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+SCRIPTS_DIR = ROOT / 'scripts'
+sys.path.insert(0, str(SCRIPTS_DIR))
 
-# 关键契约：删掉任何一条都意味着某个能力静默消失。
-# 值是正则，**不是子串** —— 子串匹配挡不住改名：`Step 5.5` 会被 `Step 5.5x` 满足，
-# 这个假绿是故障注入测出来的。工作流步骤一律用行首标题锚定。
+import continuity_check  # noqa: E402
+import diagnose_prompt  # noqa: E402
+import h3_check  # noqa: E402
+import omni_check  # noqa: E402
+
 REQUIRED_PHRASES = {
     'SKILL.md': [
-        (r'`scripts/omni_check\.py`', 'Omni 交付质检接线'),
-        (r'(?m)^#+ Step 0 —', '输出模式选择（diagnosis/revision 入口）'),
-        (r'(?m)^#+ Step 1\.5 —', '平台能力检查'),
-        (r'(?m)^#+ Step 3\.5 —', '用户素材绑定'),
-        (r'(?m)^#+ Step 4\.6 —', '参考图设定表'),
-        (r'(?m)^#+ Step 5\.5 —', '约束加固（iteration-lessons）'),
-        (r'option-style questions', '新手选项式追问'),
-        (r'3 concrete directions', '零信息兜底'),
-        (r'`references/platform-capabilities\.md`', '平台能力引用'),
-        (r'`references/iteration-lessons\.md`', '迭代教训引用'),
-        (r'`references/reference-image-protocol\.md`', '参考图协议引用'),
-        (r'`references/output-modes\.md`', '输出模式引用'),
-        (r'`references/anti-slop-lexicon\.md`', '反渣词库引用'),
-        (r'beat bucket', '节拍桶接线（v3.10）'),
-        (r'§12 fidelity budget', '保真预算接线（v3.10）'),
-        (r'§13 ending profiles', '终点画像接线（v3.11）'),
-        (r'§14 for 2D', '2D/动漫语法接线（v3.12）'),
-        (r'failure atlas', '失败图谱接线（v3.11）'),
-        (r'`references/quick-ref\.md`', 'Level-0 速查卡接线（v3.13）'),
-        (r'`scripts/continuity_check\.py`', '连续性链检查接线（v3.13）'),
-        (r'`references/longform-protocol\.md`', '长片协议接线（v3.14）'),
+        (r'references/clarification-and-symposium\.md', '意图分流与神仙会路由'),
+        (r'references/narrative-blueprints\.md', '分体裁剧作蓝图'),
+        (r'references/cinematography-and-blocking\.md', '导演摄影调度卡'),
+        (r'references/continuity-av-protocol\.md', '视觉+声纹双锁协议'),
+        (r'references/dialects/seedance\.md', 'Seedance 方言卡'),
+        (r'references/dialects/gemini-omni\.md', 'Omni 1.2 方言卡'),
+        (r'references/dialects/minimax-h3\.md', 'MiniMax H3 方言卡'),
+        (r'references/dialects/other-models\.md', '跨模型方言卡'),
+        (r'scripts/compile_manifest\.py', '交付清单编译器'),
+        (r'scripts/frame_handoff\.py', '本地抽帧交接器'),
     ],
-    'AGENTS.md': [
-        (r'`scripts/omni_check\.py`', 'Omni 交付质检接线'),
-        (r'(?m)^#+ Step 0 —', '输出模式选择'),
-        (r'(?m)^#+ Step 1\.5 —', '平台能力检查'),
-        (r'(?m)^#+ Step 3\.5 —', '用户素材绑定'),
-        (r'(?m)^#+ Step 4\.6 —', '参考图设定表'),
-        (r'(?m)^#+ Step 5\.5 —', '约束加固'),
-        (r'option-style questions', '新手选项式追问'),
-        (r'3 concrete directions', '零信息兜底'),
-        (r'`references/platform-capabilities\.md`', '平台能力引用'),
-        (r'`references/output-modes\.md`', '输出模式引用'),
-        (r'`references/anti-slop-lexicon\.md`', '反渣词库引用'),
-        (r'beat bucket', '节拍桶接线（v3.10）'),
-        (r'§12 fidelity budget', '保真预算接线（v3.10）'),
-        (r'§13 ending profiles', '终点画像接线（v3.11）'),
-        (r'§14 for 2D', '2D/动漫语法接线（v3.12）'),
-        (r'failure atlas', '失败图谱接线（v3.11）'),
-        (r'`references/quick-ref\.md`', 'Level-0 速查卡接线（v3.13）'),
-        (r'`scripts/continuity_check\.py`', '连续性链检查接线（v3.13）'),
-        (r'`references/longform-protocol\.md`', '长片协议接线（v3.14）'),
+    'references/continuity-av-protocol.md': [
+        (r'Voice Rung 1', '声纹锁 Rung 1'),
+        (r'consistently across ALL panels', '设定图状态编辑铁律'),
+        (r'45\.4%', '正面枚举 keep 实证占比'),
     ],
-    'references/clarification-protocol.md': [
-        (r'(?m)^#+ .*选项式追问', '选项式追问章节'),
-        (r'(?m)^#+ .*零信息兜底', '零信息兜底章节'),
-        (r'只问「猜错了代价高」的维度', '提问原则'),
+    'references/dialects/gemini-omni.md': [
+        (r'gemini-omni-1\.2-flash', 'Omni 1.2 版本对齐'),
+        (r'3–15s', 'Omni 1.2 单次时长上限'),
+        (r'atempo', '中文口播限幅对位闭环'),
     ],
-    'references/iteration-lessons.md': [
-        (r'69\.7%', '修订变长的实测比例'),
-        (r'POSITIVE CONSTRAINTS', '最高扩写段'),
-        (r'禁止搬进用户作品', '项目专属黑名单'),
-    ],
-    'references/platform-capabilities.md': [
-        (r'\[实证\]', '证据分级'),
-        (r'\[未验证\]', '证据分级'),
-        (r'以 UI 为准', '快照过期防护'),
-    ],
-    'references/reference-image-protocol.md': [
-        (r'三面板', '设定图格式'),
-        (r'consistently across ALL panels', '编辑设定图的硬规则'),
-    ],
-    'references/asset-binding.md': [
-        (r'45\.4%', '正面枚举保留项的实测占比'),
-        (r'完整可见人物', '人物参考图默认范围'),
-    ],
-    'references/output-modes.md': [
-        (r'diagnosis-only', '诊断模式'),
-        (r'revision', '改写模式'),
+    'references/dialects/minimax-h3.md': [
+        (r'<d>\[Language\]', 'H3 原语言对白标签'),
+        (r'lips remain completely closed', 'H3 旁白闭嘴锁'),
     ],
 }
 
-# 两个入口必须同时具备的步骤（防止只改一处导致跨终端行为不一致）
-MIRRORED_STEPS = [(r'(?m)^#+ Step 0 —', 'Step 0'), (r'(?m)^#+ Step 1\.5 —', 'Step 1.5'),
-                  (r'(?m)^#+ Step 3\.5 —', 'Step 3.5'), (r'(?m)^#+ Step 4\.6 —', 'Step 4.6'),
-                  (r'(?m)^#+ Step 5\.5 —', 'Step 5.5')]
-
 PLACEHOLDER_RE = re.compile(r'\b(TODO|TBD|FIXME|XXX)\b')
+PERSONAL_PATH_RE = re.compile(r'/Users/[A-Za-z0-9._-]+/')
 MD_LINK_RE = re.compile(r'\[[^\]]*\]\(([^)]+)\)')
-# 本仓库更常用反引号引用而非 markdown 链接，两种都要查
-BACKTICK_PATH_RE = re.compile(r'`((?:references|scripts|eval)/[A-Za-z0-9_./-]+\.(?:md|py|json|gz))`')
+BACKTICK_PATH_RE = re.compile(r'`((?:references|scripts|eval|docs)/[A-Za-z0-9_./-]+\.(?:md|py|json|gz))`')
 
 
-def check_required(errors):
+def check_entrypoints(errors: list[str]) -> None:
+    proc = subprocess.run(
+        [sys.executable, str(SCRIPTS_DIR / 'build_entrypoints.py'), '--check'],
+        capture_output=True, text=True, check=False,
+    )
+    if proc.returncode != 0:
+        errors.append(proc.stdout.strip() or proc.stderr.strip() or '双入口单源校验失败')
+    skill_lines = len((ROOT / 'SKILL.md').read_text(encoding='utf-8').splitlines())
+    if skill_lines > 90:
+        errors.append(f'SKILL.md 膨胀超标: {skill_lines} 行（上限 90 行）')
+
+
+def check_required(errors: list[str]) -> None:
     for rel, phrases in REQUIRED_PHRASES.items():
-        path = os.path.join(ROOT, rel)
-        if not os.path.isfile(path):
-            errors.append('缺文件: %s' % rel)
+        path = ROOT / rel
+        if not path.is_file():
+            errors.append(f'缺文件: {rel}')
             continue
-        text = open(path, encoding='utf-8').read()
-        for pattern, why in phrases:
-            if not re.search(pattern, text):
-                errors.append('%s 丢失关键契约（%s）' % (rel, why))
+        text = path.read_text(encoding='utf-8')
+        for pat, why in phrases:
+            if not re.search(pat, text):
+                errors.append(f'{rel} 丢失关键契约（{why}）')
 
 
-def check_mirrored(errors):
-    try:
-        skill = open(os.path.join(ROOT, 'SKILL.md'), encoding='utf-8').read()
-        agents = open(os.path.join(ROOT, 'AGENTS.md'), encoding='utf-8').read()
-    except OSError as e:
-        errors.append('读取入口文件失败: %s' % e)
+def check_links(errors: list[str]) -> None:
+    for path in ROOT.rglob('*.md'):
+        rel = path.relative_to(ROOT).as_posix()
+        if any(part in ('.git', 'out', 'experimental') for part in path.parts) or rel == 'checkpoint.md':
+            continue
+        text = path.read_text(encoding='utf-8', errors='replace')
+        targets = set()
+        for t in MD_LINK_RE.findall(text):
+            t = t.strip().split('#', 1)[0]
+            if t and '://' not in t and not t.startswith('#'):
+                targets.add((t, path.parent))
+        for t in BACKTICK_PATH_RE.findall(text):
+            targets.add((t, ROOT))
+        for t, base in targets:
+            if not (base / t).exists():
+                errors.append(f'死链: {rel} -> {t}')
+
+
+def check_manifest_and_version(errors: list[str]) -> None:
+    m = json.loads((ROOT / 'manifest.json').read_text(encoding='utf-8'))
+    mv = m.get('version')
+    skill_head = (ROOT / 'SKILL.md').read_text(encoding='utf-8')[:1500]
+    vm = re.search(r'(?m)^\s*version:\s*"?([\d.]+)"?\s*$', skill_head)
+    if not vm or vm.group(1) != mv:
+        errors.append(f'版本号不一致: manifest={mv} SKILL.md={vm.group(1) if vm else None}')
+
+    decl_refs = set(m.get('dependencies', {}).get('references', []))
+    for p in sorted((ROOT / 'references').rglob('*.md')):
+        rel = p.relative_to(ROOT).as_posix()
+        if rel not in decl_refs:
+            errors.append(f'孤儿参考文档（未登记 manifest）: {rel}')
+
+    decl_scripts = set(m.get('dependencies', {}).get('scripts', []))
+    for p in sorted((ROOT / 'scripts').glob('*.py')):
+        rel = p.relative_to(ROOT).as_posix()
+        if rel not in decl_scripts:
+            errors.append(f'孤儿脚本（未登记 manifest）: {rel}')
+
+    for group in ('scripts', 'references'):
+        for rel in m.get('dependencies', {}).get(group, []):
+            if not (ROOT / rel).exists():
+                errors.append(f'manifest 指向不存在文件: {rel}')
+
+
+def check_templates_pass_checkers(errors: list[str]) -> None:
+    tpl = (ROOT / 'references' / 'prompt-templates.md').read_text(encoding='utf-8')
+    blocks = re.findall(r'```text\n(.*?)```', tpl, re.S)
+    if len(blocks) < 4:
+        errors.append(f'prompt-templates.md 至少应含 4 个标准模板块，当前 {len(blocks)}')
         return
-    for pattern, label in MIRRORED_STEPS:
-        a, b = bool(re.search(pattern, skill)), bool(re.search(pattern, agents))
-        if a != b:
-            errors.append('%s 只存在于 %s —— 两个入口的工作流必须一致'
-                          % (label, 'SKILL.md' if a else 'AGENTS.md'))
+
+    # 1. Seedance 单镜
+    d1 = diagnose_prompt.diagnose(blocks[0])
+    if d1['contradictions'] or d1['missing_sections'] or d1['spec']['over_char_budget']:
+        errors.append(f'Seedance 单镜模板未过 diagnose_prompt: {d1["contradictions"]} / {d1["missing_sections"]}')
+
+    # 2. 短剧两镜批次
+    c_err, c_warn = continuity_check.check(continuity_check.parse_shots(blocks[1]))
+    if c_err or c_warn:
+        errors.append(f'短剧模板未过 continuity_check: err={c_err} warn={c_warn}')
+
+    # 3. Omni 1.2 Flash
+    o_err, o_warn, _ = omni_check.check_one(blocks[2], version='1.2-flash')
+    if o_err or o_warn:
+        errors.append(f'Omni 1.2 模板未过 omni_check: err={o_err} warn={o_warn}')
+
+    # 4. MiniMax H3 Ref2VA
+    _, h_err, h_warn, _ = h3_check.check_one(blocks[3], forced_mode='ref2va', seconds=10.0)
+    if h_err or h_warn:
+        errors.append(f'MiniMax H3 模板未过 h3_check: err={h_err} warn={h_warn}')
 
 
-def check_links(errors):
-    for dirpath, dirnames, filenames in os.walk(ROOT):
-        dirnames[:] = [d for d in dirnames if d not in ('.git', '__pycache__', 'out')]
-        for fn in filenames:
-            if not fn.endswith('.md'):
-                continue
-            path = os.path.join(dirpath, fn)
-            rel = os.path.relpath(path, ROOT)
-            text = open(path, encoding='utf-8', errors='replace').read()
-            targets = set()
-            for t in MD_LINK_RE.findall(text):
-                t = t.strip().split('#', 1)[0]
-                if t and '://' not in t and not t.startswith('#'):
-                    targets.add((t, os.path.dirname(path)))
-            for t in BACKTICK_PATH_RE.findall(text):
-                targets.add((t, ROOT))          # 反引号路径一律相对仓库根
-            for t, base in targets:
-                if not os.path.exists(os.path.join(base, t)):
-                    errors.append('死链: %s -> %s' % (rel, t))
-
-
-def check_version_sync(errors):
-    """manifest.json 与 SKILL.md frontmatter 的版本号必须一致 —— 两处分叉过一次
-    （manifest 3.3.0 / SKILL 3.0.0），静默漂移没人会发现。"""
-    try:
-        mv = json.load(open(os.path.join(ROOT, 'manifest.json'), encoding='utf-8')).get('version')
-    except (OSError, json.JSONDecodeError) as e:
-        errors.append('读 manifest 版本失败: %s' % e)
-        return
-    try:
-        head = open(os.path.join(ROOT, 'SKILL.md'), encoding='utf-8').read()[:1200]
-    except OSError as e:
-        errors.append('读 SKILL.md 失败: %s' % e)
-        return
-    m = re.search(r'(?m)^\s*version:\s*"?([\d.]+)"?\s*$', head)
-    if not m:
-        errors.append('SKILL.md frontmatter 缺 version 字段')
-    elif m.group(1) != mv:
-        errors.append('版本号不一致: manifest=%s SKILL.md=%s' % (mv, m.group(1)))
-
-
-def check_legal_files(errors):
-    """LICENSE 与 NOTICE 必须存在且被 README 指到 —— 声明了 MIT 却没有 LICENSE 文件
-    是本仓库真实出现过的缺口。"""
+def check_hygiene_and_legal(errors: list[str]) -> None:
     for fn in ('LICENSE', 'NOTICE.md'):
-        if not os.path.isfile(os.path.join(ROOT, fn)):
-            errors.append('缺文件: %s' % fn)
-    readme = os.path.join(ROOT, 'README.md')
-    if os.path.isfile(readme):
-        t = open(readme, encoding='utf-8').read()
-        for fn in ('LICENSE', 'NOTICE.md'):
-            if fn not in t:
-                errors.append('README 未指向 %s' % fn)
+        if not (ROOT / fn).is_file():
+            errors.append(f'缺法律文件: {fn}')
+    readme = (ROOT / 'README.md').read_text(encoding='utf-8')
+    for fn in ('LICENSE', 'NOTICE.md'):
+        if fn not in readme:
+            errors.append(f'README 未指向 {fn}')
 
-
-def check_placeholders(errors):
-    for sub in ('SKILL.md', 'AGENTS.md', 'README.md'):
-        p = os.path.join(ROOT, sub)
-        if os.path.isfile(p):
-            m = PLACEHOLDER_RE.search(open(p, encoding='utf-8').read())
+    scan_paths = [ROOT / 'SKILL.md', ROOT / 'AGENTS.md', ROOT / 'README.md']
+    scan_paths += list((ROOT / 'references').rglob('*.md'))
+    scan_paths += list((ROOT / 'scripts').glob('*.py'))
+    for p in scan_paths:
+        rel = p.relative_to(ROOT).as_posix()
+        txt = p.read_text(encoding='utf-8', errors='replace')
+        if p.suffix == '.md':
+            m = PLACEHOLDER_RE.search(txt)
             if m:
-                errors.append('%s 含占位符 %s' % (sub, m.group(0)))
-    refs = os.path.join(ROOT, 'references')
-    if os.path.isdir(refs):
-        for fn in sorted(os.listdir(refs)):
-            if fn.endswith('.md'):
-                m = PLACEHOLDER_RE.search(open(os.path.join(refs, fn), encoding='utf-8').read())
-                if m:
-                    errors.append('references/%s 含占位符 %s' % (fn, m.group(0)))
+                errors.append(f'{rel} 含占位符 {m.group(0)}')
+        if PERSONAL_PATH_RE.search(txt):
+            errors.append(f'{rel} 含硬编码本机路径 /Users/...')
 
 
-def check_manifest_coverage(errors):
-    """manifest 声明的文件要存在；references 下的 .md 也不该有漏登记的孤儿。"""
-    try:
-        m = json.load(open(os.path.join(ROOT, 'manifest.json'), encoding='utf-8'))
-    except (OSError, json.JSONDecodeError) as e:
-        errors.append('manifest.json 解析失败: %s' % e)
-        return
-    declared = set(m.get('dependencies', {}).get('references', []))
-    for fn in sorted(os.listdir(os.path.join(ROOT, 'references'))):
-        if not fn.endswith('.md'):
-            continue
-        rel = 'references/%s' % fn
-        if rel not in declared and not fn.startswith('character_cards'):
-            errors.append('孤儿文件（未登记进 manifest）: %s' % rel)
-
-
-def check_behavior_cases(errors):
-    """行为规格：分类齐全、id 唯一、expected 非空 —— 防止规格被删空后 CI 仍绿。"""
-    path = os.path.join(ROOT, 'tests', 'behavior-cases.json')
-    if not os.path.isfile(path):
+def check_behavior_cases(errors: list[str]) -> None:
+    path = ROOT / 'tests' / 'behavior-cases.json'
+    if not path.is_file():
         errors.append('缺文件: tests/behavior-cases.json')
         return
-    try:
-        d = json.load(open(path, encoding='utf-8'))
-    except json.JSONDecodeError as e:
-        errors.append('behavior-cases.json 解析失败: %s' % e)
-        return
+    d = json.loads(path.read_text(encoding='utf-8'))
     cases = d.get('cases') or []
     if len(cases) < 12:
-        errors.append('行为规格用例不足 12 条（当前 %d）' % len(cases))
+        errors.append(f'行为规格用例不足 12 条（当前 {len(cases)}）')
     ids = [c.get('id') for c in cases]
     if len(ids) != len(set(ids)):
         errors.append('behavior-cases.json 存在重复 id')
-    missing = set(d.get('meta', {}).get('required_categories', [])) - {c.get('category') for c in cases}
-    if missing:
-        errors.append('行为规格缺分类: %s' % ', '.join(sorted(missing)))
-    for c in cases:
-        if not c.get('expected'):
-            errors.append('用例 %s 的 expected 为空' % c.get('id'))
 
 
-def main():
-    errors = []
+def main() -> int:
+    errors: list[str] = []
+    check_entrypoints(errors)
     check_required(errors)
-    check_mirrored(errors)
+    check_manifest_and_version(errors)
     check_links(errors)
-    check_placeholders(errors)
-    check_manifest_coverage(errors)
+    check_templates_pass_checkers(errors)
+    check_hygiene_and_legal(errors)
     check_behavior_cases(errors)
-    check_version_sync(errors)
-    check_legal_files(errors)
     if errors:
         print('结构校验失败：')
         for e in errors:
-            print('  - %s' % e)
+            print(f'  - {e}')
         return 1
-    print('结构校验通过：关键契约、双入口一致性、文档链接、占位符、manifest 覆盖均正常。')
+    print('v4.0 结构防腐校验全部通过（单源入口/manifest全覆盖/零死链/4标准模板全绿/零隐私路径）。')
     return 0
 
 

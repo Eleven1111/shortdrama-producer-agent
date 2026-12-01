@@ -9,7 +9,7 @@ on:
 
 jobs:
   validate:
-    name: Structure + manifest + retrieval validation
+    name: Structure + manifest + retrieval + regression tests
     strategy:
       matrix:
         os: [ubuntu-latest, macos-latest]
@@ -21,41 +21,10 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Lint manifest.json
-        run: |
-          python3 - <<'PY'
-          import json, os
-          m = json.load(open('manifest.json'))
-          assert m['name'] == 'shortdrama-producer', 'name mismatch'
-          assert m['version'], 'version missing'
-          assert m['entrypoints'].get('AGENTS.md') and m['entrypoints'].get('SKILL.md'), 'entrypoints missing'
-          # every declared file must exist
-          for k in ('scripts', 'references'):
-              for rel in m['dependencies'].get(k, []):
-                  assert os.path.exists(rel), f'missing dependency file: {rel}'
-          print(f"manifest OK (v{m['version']}, {m['data']['docs']} docs, {m['data']['character_cards']} cards)")
-          PY
+      - name: Single-source entrypoints & structure anti-rot gate
+        run: python3 scripts/validate_structure.py
 
-      - name: Lint AGENTS.md / SKILL.md structure
-        run: |
-          python3 - <<'PY'
-          import re
-          # SKILL.md: must be YAML frontmatter with name + description (agentskills.io spec)
-          txt = open('SKILL.md').read()
-          assert txt.startswith('---'), 'SKILL.md must start with YAML frontmatter'
-          m = re.match(r'^---\n(.*?)\n---\n', txt, re.S)
-          assert m, 'SKILL.md frontmatter parse failed'
-          assert 'name:' in m.group(1) and 'description:' in m.group(1), 'SKILL.md needs name+description'
-          print('SKILL.md frontmatter OK')
-          # AGENTS.md: 2026 cross-tool standard — markdown with title + role + workflow sections
-          txt = open('AGENTS.md').read()
-          assert 'shortdrama-producer' in txt, 'AGENTS.md missing agent name'
-          for sec in ('## Role', '## Triggers', '## Workflow', '## Boundaries'):
-              assert sec in txt, f'AGENTS.md missing section {sec}'
-          print('AGENTS.md structure OK')
-          PY
-
-      - name: Retrieval smoke test
+      - name: Retrieval smoke test (SQLite FTS5)
         run: |
           python3 scripts/seedance_search.py "police helicopter chasing a white Escalade at night" 3 | python3 -c "
           import sys, json
@@ -63,13 +32,10 @@ jobs:
           hits = d.get('hits', [])
           assert len(hits) >= 1, 'no hits returned'
           for h in hits:
-              assert h.get('prompt_clean') and len(h['prompt_clean']) > 200, 'prompt_clean too short or missing'
+              assert h.get('prompt_clean') and len(h['prompt_clean']) > 200, 'prompt_clean too short'
               assert 'structure' in h, 'structure missing'
           print(f'smoke OK: {len(hits)} hits, top score={hits[0][\"score\"]}')
           "
-
-      - name: Structure anti-rot validation
-        run: python3 scripts/validate_structure.py
 
       - name: Diagnoser smoke test
         run: |
@@ -78,28 +44,22 @@ jobs:
           python3 - <<'PY2'
           import json
           d = json.load(open('/tmp/diag.json'))
-          assert d['contradictions'], 'diagnoser failed to catch the music contradiction'
-          assert d['missing_sections'], 'diagnoser reported no missing sections for a bare prompt'
-          assert any('300' in w for w in d['warnings']), 'diagnoser missed the too-short warning'
-          print('diagnoser smoke OK:', len(d['contradictions']), 'contradiction(s),',
-                len(d['missing_sections']), 'missing section(s)')
+          assert d['contradictions'], 'diagnoser failed to catch music contradiction'
+          assert d['missing_sections'], 'diagnoser reported no missing sections'
+          assert any('300' in w for w in d['warnings']), 'diagnoser missed too-short warning'
+          print('diagnoser smoke OK')
           PY2
 
-      - name: Python regression tests
-        run: |
-          python3 tests/test_diagnose_negation.py
-          python3 -m unittest discover -s tests -p 'test_continuity.py'
-          python3 -m unittest discover -s tests -p 'test_render*.py'
-          python3 -m unittest discover -s tests -p 'test_omni.py'
+      - name: Full Python unit test suite
+        run: python3 -m unittest discover -s tests -p 'test_*.py' -v
 
-      - name: Local install and update smoke test
+      - name: Local install, link, and update smoke test
         run: /bin/bash tests/test_install.sh
 
       - name: README bilingual completeness
         run: |
           python3 - <<'PY'
-          txt = open('README.md').read()
-          assert '## English' in txt, 'README missing English section'
-          assert '## 中文' in txt, 'README missing Chinese section'
+          txt = open('README.md', encoding='utf-8').read()
+          assert '## English' in txt and '## 中文' in txt, 'README missing bilingual sections'
           print('README bilingual OK')
           PY

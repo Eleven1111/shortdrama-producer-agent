@@ -145,9 +145,11 @@ def check(shots: list[dict]) -> tuple[list[str], list[str]]:
     for shot in shots:
         for anchor in sorted(shot["anchors"]):
             base = VERSION_SUFFIX.sub("", anchor)
-            first_n, first_base = canon.setdefault(base.lower(), (shot["n"], base))
+            norm = re.sub(r"[_-]+", "", base).lower()
+            first_n, first_base = canon.setdefault(norm, (shot["n"], base))
             if base != first_base:
-                warns.append(f"锚点大小写漂移: 镜 {first_n} 用 `{first_base}`，"
+                kind = "大小写漂移" if base.lower() == first_base.lower() else "拼写/分隔符漂移"
+                warns.append(f"锚点{kind}: 镜 {first_n} 用 `{first_base}`，"
                              f"镜 {shot['n']} 用 `{base}`")
     return errors, warns
 

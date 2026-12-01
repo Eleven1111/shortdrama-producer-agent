@@ -1,4 +1,11 @@
 scripts/.bm25_index.pkl
 scripts/.bm25_index.pkl.tmp
+scripts/.corpus_fts.sqlite
+scripts/.corpus_fts.sqlite-journal
+scripts/.corpus_fts.sqlite-wal
+scripts/.corpus_fts.sqlite-shm
+scripts/.corpus_fts.sqlite.tmp
 __pycache__/
+.pytest_cache/
 eval/render_loop/out/
+checkpoint.md

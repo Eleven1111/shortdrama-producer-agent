@@ -18,3 +18,10 @@ printf 'updated\n' > "$source_dir/version-marker"
 /bin/bash install.sh --target repo --repo "$project" --from-local "$source_dir" --update
 cmp "$source_dir/version-marker" "$dest/version-marker"
 test -f "$(find "$project/.agents/skill-backups" -name SKILL.md -print)"
+
+# Also verify --link symlink mode
+link_project="$test_dir/link project"
+mkdir -p "$link_project"
+/bin/bash install.sh --target repo --repo "$link_project" --from-local "$source_dir" --link
+test -L "$link_project/.agents/skills/shortdrama-producer"
+test -f "$link_project/.agents/skills/shortdrama-producer/SKILL.md"
