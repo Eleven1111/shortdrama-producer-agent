@@ -30,6 +30,11 @@
 from __future__ import annotations
 import argparse, json, pathlib, re, sys
 
+_SCRIPTS_DIR = str(pathlib.Path(__file__).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+import craft_lint  # noqa: E402
+
 SPLIT = re.compile(r"^(?:#\s*shot\b.*|={3,}\s*SHOT\b.*|-{3,})\s*$", re.I | re.M)
 
 NUMERIC_OPTICS = [
@@ -278,6 +283,10 @@ def check_one(text: str, forced_mode: str, seconds: float | None):
         warn.append("未显式写纯净画面锁（`no text, subtitles, or watermarks` / `clean frame`）")
     else:
         ok.append("纯净画面锁已声明")
+
+    c_err, c_warn = craft_lint.lint_craft(text, profile="generic", duration=eff_s)
+    err.extend(c_err)
+    warn.extend(c_warn)
 
     return mode, err, warn, ok
 

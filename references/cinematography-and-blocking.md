@@ -13,6 +13,24 @@
 2. **写过程与外显通道，不写情绪滑块**：不写“平静 30%→紧张 70%”，改写当前景别读得到的最小外显信号（远景靠停步/转身，近景靠呼吸截断/眨眼/指节发白）。
 3. **局部变换四要素**：凡涉及消失/替换/破损，必写 ① 触发 ② 精确目标 ③ 结束暴露几何 ④ `preserve_set`（同框不参与变化的人与物保持原位）。
 4. **环境交互去“贴片感”**：每镜至少 1 处主体与环境的物理交互（踩起水花、衣角扫桌沿、实影落墙）。
+5. **关键随身道具肢体物理锚定**：武器或核心道具在多拍转换中必须显式写清**左右手与鞘/柄的接触几何**（如 `left hand gripping dark scabbard at waist, right hand drawing green-steel blade half-out`），禁止只写抽象动词（“按剑/拔剑”）导致后半段道具凭空消失。
+
+### 1.5 AI 戏剧单元切镜律（破解“碎切换脸”与“纯长镜头”双死胡同）
+
+- **禁止无实体锁的高频独立碎切**：在未启用原生强角色实体锁（或实体槽撞风控退化到 `Frames` 模式）时，**严禁把 20 秒拆成 6–8 次独立 `i2v` 抽卡硬拼**——每次独立生成都是一次世界重置，必然换脸、换发型、跳天色。
+- **同时禁止把剧情片死守成 10 秒纯长镜头**：把每条 10–15s 视作一个**统一时空的戏剧单元（Unified Dramatic Unit）**，在**同一次扩散生成内编排 2–3 个有叙事动机的电影切镜**（视线匹配切、声响极近景切、手部/物件细节 Insert、过肩 OTS 反打、前景遮挡滑移），同一单元内人脸、服装与光影天然一致；跨单元用 `scripts/frame_handoff.py` 实拍末帧或 `FL2V` 首尾双帧续接。
+- **禁机械正反打**：单条 10s 内切镜严格控制在 **2–3 拍**，严禁拆出 `≥4` 个平视居中 `A→B→A→B` 网剧式硬切。
+
+### 1.6 AI 运动物理禁区与剪辑省略律（根治“3A 游戏跑图卡顿感”）
+
+- **严禁第三人称背后追尾长距跟跑**：绝对禁止把机位锁在人物背后连续 3–4 秒演直线长距离奔跑（如 `behind her shoulder ... surges/runs across the courtyard`），AI 视频演背面直线跑图必然触发关节僵硬、滑步卡顿与游戏角色建模感。
+- **强制剪辑省略律（Elide Transit）**：像成熟动作电影一样**掐掉从 A 点跑到 B 点的中间位移**——只拍 **0.8–1.5s 斜向/横向擦镜爆发起势**（低机位固定或微摇，拍蹬地拧身衣袂掠出画框），直接顺剪到**破障落点与撞击**（如红纱被刀风劈开、短兵相接），用声音和切点完成空间跨越。
+
+### 1.7 克制微表演协议（反 AI 浮夸过演：90% 静止锚 + 单通道微动）
+
+- **问题根因**：扩散视频模型天然有“怕不动”的过演偏置，在特写或短切拍里一旦写入强度放大词（`furrowing hard / snap sharply / eyes widen / jaw drops / startled / playful teasing / dramatically`），模型会把 2 分微表情拉满成 8 分舞台剧挤眉瞪眼。
+- **Stillness Anchor（90% 静止锚）**：写特写微表演时，**先锁死脸上和肩颈 90% 不动的部位**（`face, head, and shoulders remain completely still; lips remain gently closed`），**只放开 1 个毫米级可见通道**（如 `only her gaze shifts quietly leftward; blink pauses for two seconds; a faint hint of amusement at the corners of her closed lips flattens out`），并显式声明克制锁（`understated restrained acting, no theatrical reaction, no wide-eyed shock, no exaggerated frown`）。
+- **呼吸留白**：单条 10s 动作节点宁少勿挤，给每个微表情留足 `≥2s` 稳定停留窗，避免模型为赶场而加速放大动作幅度。
 
 ---
 
@@ -54,6 +72,7 @@
 2. **精简高信噪比负面约束**：单镜保持 **3–5 条定向约束**（现代模型堆 20 条负面词会稀释主动作注意力）。按题材追加禁区：
    - 短剧/文戏：禁尖叫反应、闪帧字幕、荷兰角乱用、音乐惊刺；
    - 喜剧：禁罐头笑声、反应变焦、音乐提示笑点；
-   - 动作：禁 speed ramp、不可能甩镜、枪口焰、瞄准镜 UI；
+   - 动作：禁 speed ramp、不可能甩镜、枪口焰、瞄准镜 UI、第三人称背后长距追尾跑图；
+   - 古装/写实武侠：严禁诱发仙侠/网游 CG 特效的词（`petals swirl / blossoms swirl / steel flashing / glowing blade / sparkles`）与舞蹈化软动词（`dance / spinning / twirling / flowing / graceful ballet`）；必须以纯物理素钢反光 + 传统武术低重心实拍原语描写（`deep low bow stance, torso torque, heavy downward chop, close-body guard, crisp dead-stop`）；
    - 回忆/怀旧：禁 `sepia wash / fake film burn / sentimental score` 三件套；
    - 科幻/奇幻：禁无动机旋转机位、漂浮粒子海、天空光柱。

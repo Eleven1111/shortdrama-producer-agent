@@ -15,6 +15,11 @@
 from __future__ import annotations
 import argparse, json, pathlib, re, sys
 
+_SCRIPTS_DIR = str(pathlib.Path(__file__).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+import craft_lint  # noqa: E402
+
 SPLIT = re.compile(r"^(?:#\s*shot\b.*|={3,}\s*SHOT\b.*|-{3,})\s*$", re.I | re.M)
 
 NUMERIC_OPTICS = [
@@ -27,6 +32,10 @@ VERSION_SPECS = {
     "1.1": {"ratios": ("16:9", "9:16", "1:1"), "default_dur": (None, 10), "constrained_dur": (None, 10)},
 }
 SINGLE_SCENE = re.compile(r"single continuous shot|no scene cuts|one unbroken scene", re.I)
+UNIFIED_UNIT = re.compile(
+    r"one unified .{0,80}(?:scene|courtyard|corridor|chamber|unit)|unified .{0,40}scene containing [23]\b",
+    re.I,
+)
 HARD_CUT = re.compile(r"\bhard cut\b", re.I)
 TIMECODE = re.compile(r"\[(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)\s*s\]")
 DURATION = re.compile(r"duration:\s*(\d+(?:\.\d+)?)", re.I)
@@ -82,13 +91,19 @@ def check_one(text: str, version: str = "1.2-flash", mode: str = "default"):
     elif version == "1.1":
         warn.append(f"正文没声明画幅（{' / '.join(ratios)}）")
 
-    if not SINGLE_SCENE.search(text):
-        err.append("未声明单场景 —— 必须写明 `single continuous shot` / `no scene cuts`")
-    else:
+    cut_n = craft_lint.count_in_unit_cuts(text)
+    if SINGLE_SCENE.search(text):
         ok.append("单场景强制已声明")
+    elif UNIFIED_UNIT.search(text) and 2 <= cut_n <= 3:
+        ok.append(f"统一戏剧单元内 {cut_n} 镜电影切镜已声明")
+    else:
+        err.append(
+            "未声明单场景或统一戏剧单元 —— 单拍/口播写 `single continuous shot / no scene cuts`；"
+            "剧情单元写 `One unified ... scene containing 2–3 cuts` 并标 `Cut 1..3`"
+        )
 
     if HARD_CUT.search(text):
-        err.append("单次生成里写了 `hard cut` —— Omni 镜内不切；跨镜转场应在生成之间做")
+        err.append("单次生成里写了裸 `hard cut` —— 改为带叙事动机的 `Cut 1..3`（2–3 拍）或单场景推进")
 
     d = DURATION.search(text)
     tc = [float(b) for _, b in TIMECODE.findall(text)]
@@ -131,6 +146,11 @@ def check_one(text: str, version: str = "1.2-flash", mode: str = "default"):
 
     if QUOTED_DIALOGUE.search(text) and not DIALOGUE_COLON.search(text):
         warn.append("对白疑似带引号 —— Omni 用冒号引出：`A woman says: My name is Clara.`")
+
+    eff_dur = max(durations) if durations else None
+    c_err, c_warn = craft_lint.lint_craft(text, profile="omni", duration=eff_dur)
+    err.extend(c_err)
+    warn.extend(c_warn)
 
     return err, warn, ok
 

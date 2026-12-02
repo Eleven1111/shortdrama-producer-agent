@@ -36,16 +36,29 @@ REQUIRED_PHRASES = {
         (r'references/dialects/other-models\.md', '跨模型方言卡'),
         (r'scripts/compile_manifest\.py', '交付清单编译器'),
         (r'scripts/frame_handoff\.py', '本地抽帧交接器'),
+        (r'scripts/craft_lint\.py', '跨模型工艺与运动物理检查器'),
+    ],
+    'references/narrative-blueprints.md': [
+        (r'Story & Subtext Gate', '纯叙事与潜台词前置门禁'),
+        (r'Zero-Context Viewer Test', '零背景盲读测试'),
+    ],
+    'references/cinematography-and-blocking.md': [
+        (r'Unified Dramatic Unit', 'AI 戏剧单元切镜律'),
+        (r'Elide Transit', 'AI 运动物理剪辑省略律'),
+        (r'Stillness Anchor', '克制微表演 90% 静止锚协议'),
     ],
     'references/continuity-av-protocol.md': [
         (r'Voice Rung 1', '声纹锁 Rung 1'),
         (r'consistently across ALL panels', '设定图状态编辑铁律'),
         (r'45\.4%', '正面枚举 keep 实证占比'),
+        (r'未揭示态 Start Frame', '首帧零剧透与风控降级协议'),
     ],
     'references/dialects/gemini-omni.md': [
         (r'gemini-omni-1\.2-flash', 'Omni 1.2 版本对齐'),
         (r'3–15s', 'Omni 1.2 单次时长上限'),
         (r'atempo', '中文口播限幅对位闭环'),
+        (r'戏剧单元多切模式', 'Omni 戏剧单元 2-3 切模式'),
+        (r'no blood / no gore', 'Flow 否定词风控陷阱警示'),
     ],
     'references/dialects/minimax-h3.md': [
         (r'<d>\[Language\]', 'H3 原语言对白标签'),

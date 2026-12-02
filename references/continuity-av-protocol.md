@@ -27,6 +27,13 @@
 - **权限分层**：参考图决定**外貌、服装与空间身份**；Prompt 正文决定**光线、色调、运动与表演**（多图按优先级排序，冲突时身份优先）。
 - **具名 LOCK 块（按需从圣经摘 2–4 把）**：`FACE LOCK` / `LIGHT LOCK` / `DIALOGUE LOCK` / `HEIGHT LOCK` / `TEXT LOCK`（画内可读文字白名单 + 可读时摄影机锁定）/ `KIT OVERRIDE`。
 
+### 1.4 未揭示态 Start Frame 协议与平台风控降级路径
+- **首帧零剧透铁律**：`i2v` / `Frames` 起手帧**严禁画成双人面对面对峙/结果态**（0 秒剧透锁死演技）。首帧必须停留在未揭示态——前景遮挡（红纱/门框）、3/4 侧颜或背侧大纵深、动作发力前一瞬间。
+- **平台 `prominent people` 风控降级路径**：当 Google Flow 等平台的 Video `Ingredients` 对中性灰底三面板真人图触发 `prominent people` 误杀（或正脸大特写首帧撞拦截）时，立即走标准降级：
+  1. 用免费文生图/图生图（如 `nano2`）以角色+场景参考图合成**带真实场景光影的 3/4 侧脸/背侧未揭示态首帧**（规避正脸大特写）；
+  2. 视频端切入 `Frames` 模式（`Start Frame`），后续相邻单元严格用 `scripts/frame_handoff.py` 抽上一单元实拍末帧接续，收尾段可叠 `End Frame (FL2V)` 精准闭合；
+  3. 当平台风控迫使放弃原生声纹实体（Voice Rung 1）且多镜出现音色漂移时，不再盲目重抽视频，直接切入 **Voice Rung 2 外部统一 TTS 干声对位替换**。
+
 ---
 
 ## 二、声纹一致性三级阶梯（Voice Identity Lock · 多镜有声短剧必选）

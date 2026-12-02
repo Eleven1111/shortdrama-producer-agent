@@ -18,8 +18,10 @@
 Omni 继承了 Gemini 世界模型与推理能力：**不要写万字堆料长文**。漂移修复优先**补一条精准约束**，而不是拉长形容词。
 
 1. **五维紧凑流**（推荐 80–220 英文词或等密度中文）：`[景别与运镜] + [主体] + [风格/情绪] + [光照来源与质感] + [音频与时间码]`。
-2. **单场景强制**：每条单镜显式写 `Single continuous shot, no scene cuts.`，否则模型会自行叙事剪辑；镜内禁写 `hard cut`。
-3. **对白不加引号**：用冒号引出——`A woman says: 你终于来了。`（引号极易诱发模型渲染错误字幕）。中文口播每镜控制在 **24–35 字 / 8–10s（3.3–3.8 字/秒）**。
+2. **镜内切镜双模式（废除一刀切禁切教条）**：
+   - **单拍/口播模式（`single`）**：适合口播唇形对齐或单动作覆盖镜，显式写 `Single continuous shot, no scene cuts.`，防止模型自行乱切；
+   - **戏剧单元多切模式（`unit` · 剧情短剧推荐）**：单条 10–15s 声明同一时空光影（`One unified ... scene containing 2/3 purposeful film cuts with matched lighting and identical characters`），在 `[0-Xs]` 内编排 **2–3 个有叙事动机的切镜**（视线匹配切 / 声响极近景切 / 细节 Insert / 过肩反打），**严禁单条 10s 拆出 ≥4 个机械平视正反打**，亦禁裸写 `hard cut`。
+3. **对白不加引号**：用冒号引出——`A woman says: 你终于来了。`（引号极易诱发模型渲染错误字幕）。中文口播每镜控制在 **24–35 字 / 8–10s（3.3–3.8 字/秒）**；剧情片留足呼吸停顿。
 4. **镜内时间码**：`[0-4s] ... [4-8s] ... [8-12s] ...`。
 5. **负面极简（≤3 行）**与 **文字/防徽标互斥铁律**：
    - 不想要文字时独立成行：`No music.` / `No subtitles.` / `No on-screen text or watermarks.`；
@@ -27,6 +29,10 @@ Omni 继承了 Gemini 世界模型与推理能力：**不要写万字堆料长�
    - 规避诱发品牌圆标回召的场景词（如 `dealership glass facade`），改用 `minimalist architectural gallery, completely blank matte bare walls with zero wall badges`。
 6. **跨镜接续**：禁止写自然语言祈使句（`must match shot 1`）；改用 `--previous-interaction-id`、或用 `scripts/frame_handoff.py` 抽取上一镜真实末帧 PNG 挂 `--first-frame` / `--image`；**换场景的镜不要串 Extend 链**。
 7. **带水印参考图重绘**：先本地裁剪去角标，传 `image/jpeg` 且指定输出 `image/jpeg`；重绘词禁写 `"remove watermarks"` / `"erase text"`（易触发安全拦截），改用正向背景补全重绘。
+8. **Google Flow 网页端运行 Omni 1.2 实操防雷表（2026-12 实测）**：
+   - **防黑边**：竖屏 `9:16` 严禁写 `cinematic / 35mm / film grain / anamorphic`（极易触发黑边），首句固定 `Full-frame 9:16 vertical grounded live-action ..., edge to edge, no bars, no border`；
+   - **安全词与隐性风控转译**：禁用人物年龄数字、`girl / 少女`、`throat / trap`、`passionate kiss ... bed`，**且负面词中亦严禁写 `no blood / no gore`（风控分类器对词元本身拦截，无论是否带 `no`）**；武侠制敌改写 `blades locked at chest-to-chin height`，亲密戏改写 `translucent crimson curtain silhouettes + rack focus to burning candles`；
+   - **2 单元金丝雀 1fps 目检**：正式批量出片前，先跑 2 单元抽 1fps 联图，核验 ① 手持道具未消失 ② 零仙侠花瓣/刀光 VFX ③ 无游戏背后追尾跑图卡顿 ④ 无黑边且 A/V 同步。
 
 ---
 

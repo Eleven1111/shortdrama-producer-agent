@@ -14,7 +14,12 @@
   python3 diagnose_prompt.py <prompt文件> --json --strict --max-chars 5000
 """
 from __future__ import annotations
-import argparse, json, re, sys
+import argparse, json, pathlib, re, sys
+
+_SCRIPTS_DIR = str(pathlib.Path(__file__).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+import craft_lint  # noqa: E402
 
 # 独立全大写段头（SCENE CONTEXT）、Markdown 段头（## Scene Context）、冒号行首（Lighting: ...）
 STANDALONE_SEC_RE = re.compile(r'^([A-Z][A-Z0-9 &/\'()-]{3,44})\s*$', re.M)
@@ -205,6 +210,10 @@ def diagnose(text: str, max_chars: int = 5000) -> dict:
         warnings.append('全文不足 300 字符 —— 信息量偏薄，控制力可能不足（Seedance 推荐 800–4,500 字符）')
     if spec['over_char_budget']:
         warnings.append(f'全文 {len(text)} 字符超过平台预算上限 {max_chars} 字符 —— 需按压缩序裁剪至预算内')
+
+    c_err, c_warn = craft_lint.lint_craft(text, profile='generic', duration=d)
+    warnings.extend(c_err)
+    warnings.extend(c_warn)
 
     return {
         'length': len(text),
