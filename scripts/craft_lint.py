@@ -90,6 +90,27 @@ OVERACTING_RE = re.compile(
     re.I,
 )
 
+# 7. Floor-object perspective trap (waist-up eye-level framing forcing AI to invent a counter/pedestal)
+FLOOR_OBJ_RE = re.compile(
+    r"\b(?:on\s+the\s+(?:elevator\s+|corridor\s+|hallway\s+)?floor|onto\s+the\s+(?:elevator\s+)?floor|"
+    r"sets?\s+(?:the\s+)?(?:box|parcel|package|bag)\s+(?:down\s+)?on\s+the\s+(?:floor|ground)|"
+    r"resting\s+on\s+the\s+(?:elevator\s+)?floor)\b|放(?:在|进)?(?:电梯)?地(?:板|面)上",
+    re.I,
+)
+WAIST_MEDIUM_RE = re.compile(
+    r"\b(?:eye-level\s+medium\s+(?:shot|close-up)|waist-up|chest-up|medium\s+shot\s+at\s+eye\s+level)\b|平视半身|半身中景",
+    re.I,
+)
+GROUNDED_ANGLE_RE = re.compile(
+    r"\b(?:high[- ]angle|overhead|full[- ]body|wide[- ]angle|wide\s+shot|low[- ]angle\s+floor|feet\s+and\s+shoes)\b|高俯角|俯拍|全身|广角|鞋履",
+    re.I,
+)
+
+# 8. Single-shot duration bloat check (dialogue estimation)
+DIALOGUE_TAG_RE = re.compile(r"<d>(?:\s*\[[^\]]+\]\s*)?(.*?)</d>", re.S)
+DIALOGUE_QUOTE_RE = re.compile(r"(?:says|asks|whispers|shouts|replies|说|喊|问)\s*[:：]?\s*[\"“「]([^\"”」]{2,})[\"”」]", re.I)
+CJK_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]")
+
 
 def strip_negations(text: str) -> str:
     """Remove explicit negative clauses so 'no dance / no floating petals' never false-triggers."""
@@ -194,6 +215,25 @@ def lint_craft(
             warnings.append(
                 f"微表演/特写语境命中过演放大词（`{uniq}`），易诱发 AI 挤眉瞪眼与舞台剧浮夸反应"
                 " —— 改用「90% 静止锚 + 单通道微动 + 克制表演锁」（face/shoulders still, lips staying closed, understated restrained acting）"
+            )
+
+    # 7. Floor-object perspective trap (waist-up eye-level framing without full-body/high-angle anchor)
+    if FLOOR_OBJ_RE.search(pos) and WAIST_MEDIUM_RE.search(pos) and not GROUNDED_ANGLE_RE.search(pos):
+        warnings.append(
+            "命中「地面物件 + 平视半身中景」透视冲突，AI 极易凭空捏造齐腰金属台面/台阶"
+            " —— 改用能交待连续平齐地面与人物完整下肢鞋履的高俯角/全身广角机位，并显式写 `flat continuous floor, no counter, no pedestal`"
+        )
+
+    # 8. Single-shot duration bloat (>=10s with <=1 shot and sparse dialogue risks late-clip hallucination)
+    if duration is not None and duration >= 10.0 and cut_n <= 1:
+        dlg_chunks = DIALOGUE_TAG_RE.findall(text) + DIALOGUE_QUOTE_RE.findall(text)
+        dlg_text = " ".join(dlg_chunks)
+        cjk_n = len(CJK_RE.findall(dlg_text))
+        en_n = len(re.findall(r"[A-Za-z]+", dlg_text))
+        if cjk_n < 18 and en_n < 25:
+            warnings.append(
+                f"单镜无切镜且对白稀疏却声明 {duration:.1f}s（≥10s），后半段极易触发 AI 僵停、道具瞬移或换脸幻觉"
+                " —— 故事片单动作/反应/插入镜优先压至 3–6s（H3 贴 5–6s 下限）；8–12s 仅留给同场多拍调度或连贯对白"
             )
 
     return errors, warnings

@@ -109,8 +109,8 @@ no music, no subtitles, no on-screen text, no watermark, no 3D render, no identi
 > 分辨率（`360p/720p/1080p/4k`）、画幅与会话续写走 `omni_jobs.json` API 参数，不污染正文。
 
 ```text
-Duration: 12s. 9:16. Single continuous shot, no scene cuts.
-Medium close-up at eye level with natural shallow depth of field, handheld camera gently pushing in. A slim East Asian woman in her mid-20s with short straight dark hair, wearing a faded dark-red knit cardigan over a white tee, stands under a rain-wet convenience store awning at dusk. Cool overcast daylight from the left meets warm tungsten window light from the right, fine rain mist in the air. [0-4s] She looks down at a damp folded note in her hand. [4-8s] Hearing footsteps off-screen left, she lifts her eyes and turns toward the alley. [8-12s] She whispers calmly: 你终于来了。 Steady light rain, distant wet traffic, soft footsteps.
+Duration: 6s. 9:16. Single continuous shot, no scene cuts.
+Medium close-up at eye level with natural shallow depth of field, handheld camera gently pushing in. A slim East Asian woman in her mid-20s with short straight dark hair, wearing a faded dark-red knit cardigan over a white tee, stands under a rain-wet convenience store awning at dusk. Cool overcast daylight from the left meets warm tungsten window light from the right, fine rain mist in the air. [0-2s] She looks down at a damp folded note in her hand. [2-4s] Hearing footsteps off-screen left, she lifts her eyes and turns toward the alley. [4-6s] She whispers calmly: 你终于来了。 Steady light rain, distant wet traffic, soft footsteps.
 No music.
 No subtitles.
 No on-screen text or watermarks.

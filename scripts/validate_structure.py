@@ -37,6 +37,8 @@ REQUIRED_PHRASES = {
         (r'scripts/compile_manifest\.py', '交付清单编译器'),
         (r'scripts/frame_handoff\.py', '本地抽帧交接器'),
         (r'scripts/craft_lint\.py', '跨模型工艺与运动物理检查器'),
+        (r'scripts/cut_audit_frames\.py', '两段式精准 Seek 切点审片工具'),
+        (r'references/post-cut-and-qa\.md', '后期精剪与独立多模态审片协议'),
     ],
     'references/narrative-blueprints.md': [
         (r'Story & Subtext Gate', '纯叙事与潜台词前置门禁'),
@@ -52,6 +54,7 @@ REQUIRED_PHRASES = {
         (r'consistently across ALL panels', '设定图状态编辑铁律'),
         (r'45\.4%', '正面枚举 keep 实证占比'),
         (r'未揭示态 Start Frame', '首帧零剧透与风控降级协议'),
+        (r'Asset SSOT', '核心道具/环境母板锁'),
     ],
     'references/dialects/gemini-omni.md': [
         (r'gemini-omni-1\.2-flash', 'Omni 1.2 版本对齐'),
@@ -162,8 +165,8 @@ def check_templates_pass_checkers(errors: list[str]) -> None:
     if o_err or o_warn:
         errors.append(f'Omni 1.2 模板未过 omni_check: err={o_err} warn={o_warn}')
 
-    # 4. MiniMax H3 Ref2VA
-    _, h_err, h_warn, _ = h3_check.check_one(blocks[3], forced_mode='ref2va', seconds=10.0)
+    # 4. MiniMax H3 Ref2VA (单镜推荐 5–6s 甜点)
+    _, h_err, h_warn, _ = h3_check.check_one(blocks[3], forced_mode='ref2va', seconds=6.0)
     if h_err or h_warn:
         errors.append(f'MiniMax H3 模板未过 h3_check: err={h_err} warn={h_warn}')
 

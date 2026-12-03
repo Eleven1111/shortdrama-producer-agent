@@ -66,20 +66,20 @@ class CraftLintTests(unittest.TestCase):
 
     def test_dance_wushu_caught_only_when_not_negated(self):
         bad = "Grounded live-action wuxia duel: she holds twin sabers, spinning gracefully across the wet stone."
-        _, w_bad = craft_lint.lint_craft(bad, profile="generic", duration=10.0)
+        _, w_bad = craft_lint.lint_craft(bad, profile="generic", duration=6.0)
         self.assertTrue(any("舞蹈化" in w for w in w_bad))
 
         good = "Grounded live-action wuxia duel: deep low bow stance, heavy downward chop, crisp dead-stop; no spinning, no dance, no twirling."
-        _, w_good = craft_lint.lint_craft(good, profile="generic", duration=10.0)
+        _, w_good = craft_lint.lint_craft(good, profile="generic", duration=6.0)
         self.assertEqual(w_good, [])
 
     def test_vfx_petal_and_flashing_caught_only_when_not_negated(self):
         bad = "Grounded live-action wuxia courtyard: osmanthus blossoms swirl in the air, silver steel flashing brightly."
-        _, w_bad = craft_lint.lint_craft(bad, profile="generic", duration=10.0)
+        _, w_bad = craft_lint.lint_craft(bad, profile="generic", duration=6.0)
         self.assertTrue(any("特效诱发词" in w for w in w_bad))
 
         good = "Grounded live-action wuxia courtyard: cold bare steel catches dim moonlight; no floating petals, no blade trails."
-        _, w_good = craft_lint.lint_craft(good, profile="generic", duration=10.0)
+        _, w_good = craft_lint.lint_craft(good, profile="generic", duration=6.0)
         self.assertEqual(w_good, [])
 
     def test_four_cuts_in_10s_triggers_ping_pong_warning(self):
@@ -123,6 +123,55 @@ class CraftLintTests(unittest.TestCase):
         )
         _, w_ok = craft_lint.lint_craft(restrained, profile="omni", duration=5.0)
         self.assertEqual(w_ok, [])
+
+    def test_floor_object_perspective_trap_and_fix(self):
+        bad = (
+            "Eye-level medium shot of a courier standing outside the doorway, "
+            "setting the cardboard box down on the elevator floor."
+        )
+        _, warns = craft_lint.lint_craft(bad, profile="generic", duration=6.0)
+        self.assertTrue(any("齐腰金属台面" in w for w in warns), warns)
+
+        good = (
+            "High-angle wide shot showing full-body courier with winter boots on the continuous corridor tile, "
+            "setting the cardboard box down on the elevator floor, flat continuous floor, no counter, no pedestal."
+        )
+        _, w_ok = craft_lint.lint_craft(good, profile="generic", duration=6.0)
+        self.assertEqual(w_ok, [])
+
+    def test_single_shot_duration_bloat_and_fixes(self):
+        bloated = (
+            "[Shot 1] Static wide shot of a man sitting at a table eating a sausage in silence, "
+            "clean frame, no text."
+        )
+        _, warns = craft_lint.lint_craft(bloated, profile="generic", duration=12.0)
+        self.assertTrue(any("单镜无切镜" in w for w in warns), warns)
+
+        # Short 5s single shot is clean
+        _, w_short = craft_lint.lint_craft(bloated, profile="generic", duration=5.0)
+        self.assertEqual(w_short, [])
+
+        # Multi-cut 10s unit is clean
+        multi_cut = (
+            "[Shot 1] Wide shot of the hallway.\n"
+            "[Shot 2] At 00:04.500, the camera cuts to a close-up of the door handle turning."
+        )
+        _, w_multi = craft_lint.lint_craft(multi_cut, profile="generic", duration=10.0)
+        self.assertEqual(w_multi, [])
+
+    def test_cut_audit_two_stage_seek_and_edl(self):
+        import tempfile
+        import cut_audit_frames
+
+        self.assertEqual(cut_audit_frames.two_stage_seek_args(10.125), (9.125, 1.0))
+        self.assertEqual(cut_audit_frames.two_stage_seek_args(0.4), (0.0, 0.4))
+        with tempfile.TemporaryDirectory() as td:
+            edl = Path(td) / "edl.json"
+            edl.write_text(
+                json.dumps([{"start": 0.0, "end": 5.5}, {"start": 1.0, "end": 7.0}, {"duration": 4.0}]),
+                encoding="utf-8",
+            )
+            self.assertEqual(cut_audit_frames.parse_cuts_from_edl(edl), [5.5, 11.5])
 
     def test_cli_json_output(self):
         proc = subprocess.run(

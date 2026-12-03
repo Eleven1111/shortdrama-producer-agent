@@ -66,7 +66,7 @@ class V4ToolsTests(unittest.TestCase):
         self.assertIn("分隔符漂移", warns[0])
 
     def test_omni_1_2_default_specs_and_fl2v_mode(self):
-        p12 = "Single continuous shot. 9:16. Duration: 12s. [0-12s] Rain falls softly."
+        p12 = "One unified 9:16 scene with 1 cut. Duration: 12s. [0-6s] Cut 1: Rain falls softly. [6-12s] Cut 2: Close-up of a puddle rippling."
         err, warn, _ = omni_check.check_one(p12, version="1.2-flash", mode="default")
         self.assertEqual([], err)
         self.assertEqual([], warn)  # 1.2 不应因正文未写 360p/Seed 报 WARN
@@ -83,7 +83,7 @@ class V4ToolsTests(unittest.TestCase):
     def test_h3_check_catches_invalid_and_passes_valid_ref2va(self):
         tpl = (ROOT / "references" / "prompt-templates.md").read_text(encoding="utf-8")
         h3_block = tpl.split("## 4. MiniMax H3")[1].split("```text\n")[1].split("```")[0]
-        mode, err, warn, _ = h3_check.check_one(h3_block, forced_mode="ref2va", seconds=10.0)
+        mode, err, warn, _ = h3_check.check_one(h3_block, forced_mode="ref2va", seconds=6.0)
         self.assertEqual("ref2va", mode)
         self.assertEqual([], err)
         self.assertEqual([], warn)
