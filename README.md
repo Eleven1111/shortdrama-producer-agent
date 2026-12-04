@@ -1,10 +1,10 @@
 # shortdrama-producer-agent
 
-**模块化 AI 视频与短剧制片编译器（v4.3.0）** — 从一句大白话、一个热帖或一张梗图，端到端产出过闸的跨模型视频 Prompt、60–100 集商业竖屏微短剧工业剧本与状态账本、视觉+声纹双锁连续性设定与下游可执行渲染 Manifest。
+**模块化 AI 视频与短剧制片编译器（v4.4.0）** — 从一句大白话、一个热帖或一张梗图，端到端产出过闸的跨模型视频 Prompt、60–100 集商业竖屏微短剧工业剧本与状态账本、港式戏剧动力学与剪辑文法图谱、视觉+声纹双锁连续性设定、EDL/FCPXML 时间线及本地粗剪拼片闭环。
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-4.3.0-blue.svg)](manifest.json)
-[![Corpus](https://img.shields.io/badge/corpus-1%2C070%20clean%20patterns-green.svg)](scripts/seedance_corpus.jsonl.gz)
+[![Version](https://img.shields.io/badge/version-4.4.0-blue.svg)](manifest.json)
+[![Corpus](https://img.shields.io/badge/corpus-1%2C076%20clean%20patterns-green.svg)](scripts/seedance_corpus.jsonl.gz)
 [![Dependencies](https://img.shields.io/badge/dependencies-python3%20stdlib%20only-brightgreen.svg)](scripts)
 [![CI](https://github.com/Eleven1111/shortdrama-producer-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/Eleven1111/shortdrama-producer-agent/actions/workflows/ci.yml)
 
@@ -25,7 +25,9 @@
 3. **视觉四级锁 + 声纹三级锁**：三面板设定图与 `_vN` 改图演进解决换脸，配合平台角色实体 / `@Audio` / `<Audio>` / 统一 TTS 干声（Voice Rung 1–3）彻底根治“跨镜换声”。
 4. **零依赖工程工具链（纯 Python stdlib）**：
    - `scripts/seedance_search.py`：SQLite FTS5 BM25 本地索引（支持中英查询，暖查询 <70ms，Recall@5 = 100%）
-   - `scripts/compile_manifest.py`：一键编译可复制 `index.html`、`all_prompts.txt`、`prompts/shot_NN.txt`、`h3_shots.json`、`omni_jobs.json` 与 `production_manifest.json`
+   - `scripts/compile_manifest.py`：一键编译可复制 `index.html`、`all_prompts.txt`、`prompts/shot_NN.txt`、`h3_shots.json`、`omni_jobs.json`、`rough_cut.edl`、`rough_cut.fcpxml` 与 `production_manifest.json`（含 `sound_bed` / `lighting_bible`）
+   - `scripts/edit_check.py`：确定性剪辑文法与戏剧节奏门禁（180° 轴线视线匹配、景别阶梯防跳切、ASL 波形方差、AI 安全手柄预算、戏肉账本平直告警与集尾高点截断）
+   - `scripts/rough_cut.py`：本地 `ffmpeg` 粗剪装配器（裁头去尾 + 动作重叠微偏移 + 变速 + J/L-Cut 声画错位混音 + 全局持续环境底噪铺底，支持 `--dry-run`）
    - `scripts/frame_handoff.py`：封装 `ffmpeg` / `ffprobe` 抽取上一镜真实末帧 PNG 并做时长/音轨健康体检
    - `scripts/continuity_check.py`：核查序列头、结构化 JSON 状态冲突、大小写及分隔符锚点漂移
 5. **零自动扣费边界**：核心包只编译文本与 Manifest；真实渲染与后期通过显式 `--dry-run` 估算与用户确认门移交下游工具链执行。
@@ -55,11 +57,15 @@ python3 scripts/diagnose_prompt.py shot01.txt --strict --max-chars 5000
 python3 scripts/omni_check.py omni_shot.txt --version 1.2-flash
 python3 scripts/h3_check.py h3_shot.txt --mode ref2va -s 10
 python3 scripts/continuity_check.py shots.md
+python3 scripts/edit_check.py shots.md --episode-end
 
-# 3. 编译网页复制包 + H3 / Omni 渲染 Manifest
+# 3. 编译网页复制包 + H3 / Omni 渲染 Manifest + EDL/FCPXML 时间线
 python3 scripts/compile_manifest.py shots.md --out-dir dist/demo --title "短剧样片"
 
-# 4. 抽取已接受实拍镜头的真实末帧并做音画体检
+# 4. 本地粗剪拼片（先 --dry-run 预览时间线，再实拼带 J/L-Cut 与 room_tone 底噪的粗剪片）
+python3 scripts/rough_cut.py dist/demo/production_manifest.json --out dist/demo/rough_cut.mp4 --dry-run
+
+# 5. 抽取已接受实拍镜头的真实末帧并做音画体检
 python3 scripts/frame_handoff.py dist/demo/videos/shot_01.mp4 --json
 ```
 
@@ -72,7 +78,9 @@ dist/<project>/
 ├── prompts/shot_NN.txt      # 剥离注释头的逐镜干净正文
 ├── h3_shots.json            # MiniMax H3 批处理渲染清单
 ├── omni_jobs.json           # Gemini Omni 1.2 批处理清单（默认 360p 预览）
-└── production_manifest.json # 项目级总元数据（镜数/总时长/字符数/锚点）
+├── rough_cut.edl            # CMX 3600 剪辑决策表（可导入 DaVinci / PR / 剪映专业版）
+├── rough_cut.fcpxml         # Final Cut Pro XML v1.10 时间线（含裁切/标记/全局底噪轨）
+└── production_manifest.json # 项目级总元数据（镜数/时长/剪辑图谱/sound_bed/lighting_bible）
 ```
 
 ### 目录树
@@ -80,10 +88,10 @@ dist/<project>/
 ```text
 shortdrama-producer-agent/
 ├── SKILL.md & AGENTS.md          # 单源自动生成的双入口（SKILL.md ≤ 80 行）
-├── manifest.json                 # 包元数据与全量依赖清单（v4.0.0）
+├── manifest.json                 # 包元数据与全量依赖清单（v4.4.0）
 ├── install.sh                    # 跨终端安装脚本（支持 --link / --update）
-├── scripts/                      # FTS5 检索 / 方言检查器 / 清单编译器 / 抽帧交接 / 双入口构建与防腐校验
-├── references/                   # 5 份核心工艺卡 + 4 份模型方言卡 + 实证 JSON 底座
+├── scripts/                      # FTS5 检索 / 方言与剪辑门禁 / 清单与 EDL·FCPXML 编译器 / 本地粗剪器 / 抽帧交接 / 双入口构建与防腐校验
+├── references/                   # 核心工艺卡（含港式戏剧动力学与剪辑文法）+ 4 份模型方言卡 + 实证 JSON 底座
 ├── docs/experimental/            # 显式 Opt-in 实验协议（会议层 / 长片五层栈）
 ├── eval/render_loop/             # 盲测 A/B 评测框架（dry/manual/ark/omni/h3，带原子检查点）
 ├── tests/                        # 全量 unittest/pytest 回归测试与安装测试
@@ -107,12 +115,12 @@ shortdrama-producer-agent/
 
 ### Overview
 
-**shortdrama-producer-agent (v4.0)** is a zero-dependency, modular AI video and short-drama compiler. Turn a plain idea, a meme/joke (`adapt`), or a story outline into checked prompts, visual + voice continuity locks, copyable HTML bundles, and downstream render manifests (`h3_shots.json`, `omni_jobs.json`).
+**shortdrama-producer-agent (v4.4.0)** is a zero-dependency, modular AI video and short-drama compiler. Turn a plain idea, a meme/joke (`adapt`), or a story outline into checked prompts, visual + voice continuity locks, editorial shot graphs, copyable HTML bundles, NLE timelines (`rough_cut.edl`, `rough_cut.fcpxml`), local `ffmpeg` rough cuts (`rough_cut.py`), and downstream render manifests (`h3_shots.json`, `omni_jobs.json`).
 
 - **Thin Single-Source Entrypoints**: `scripts/build_entrypoints.py` generates both `SKILL.md` (`≤80` lines) and `AGENTS.md` from one SSOT, loading only the active genre card and engine dialect card on demand.
 - **2026-12 Model Matrix**: Native **Seedance 2.0/2.5** (`≤5,000` char budget), **Gemini Omni 1.2 Flash** (`3–15s` T2V/I2V/R2V, `3–10s` FL2V/extend, `16:9`/`9:16`, plus Chinese TTS lip-sync repair loop), **MiniMax H3** (Base & 6-section Ref2VA), **Kling 3.0 Omni / 4.0**, **Wan 3.0**, **Veo 3.1 / Flow**, **Runway Gen-4.5**, and **Vidu Q2** (OpenAI Sora 2 marked sunset).
 - **Visual + Voice Continuity Locks**: 3-panel `_vN` character sheets paired with a 3-rung **Voice Identity Lock** (platform entity/audio slot → unified TTS dry track → text spec fallback) to prevent cross-shot voice drift.
-- **Deterministic Stdlib Tooling**: SQLite FTS5 BM25 retriever (`seedance_search.py`), strict dialect/continuity checkers (`diagnose_prompt.py`, `omni_check.py`, `h3_check.py`, `continuity_check.py`), bundle/manifest compiler (`compile_manifest.py`), and `ffmpeg`/`ffprobe` last-frame visual handoff (`frame_handoff.py`).
+- **Deterministic Stdlib Tooling**: SQLite FTS5 BM25 retriever (`seedance_search.py`), strict dialect/continuity/editorial checkers (`diagnose_prompt.py`, `omni_check.py`, `h3_check.py`, `continuity_check.py`, `edit_check.py`), bundle/timeline compiler (`compile_manifest.py` → HTML/JSON/EDL/FCPXML), local `ffmpeg` rough-cut assembler (`rough_cut.py`), and `ffmpeg`/`ffprobe` last-frame visual handoff (`frame_handoff.py`).
 - **Zero Auto-Spend Guarantee**: Core authoring never triggers paid API calls automatically; rendering is handed off via explicit `--dry-run` plans and user confirmation gates.
 
 ### Installation & Verification

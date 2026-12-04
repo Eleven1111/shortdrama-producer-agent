@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""compile_manifest.py — 确定性短剧交付包编译器（零第三方依赖）。
+"""compile_manifest.py — 确定性短剧交付包与剪辑时间线编译器（零第三方依赖）。
 
-将短剧批次文件（shots.md）或单镜文本编译为四类可直接交付/执行的产物：
+将短剧批次文件（shots.md）或单镜文本编译为可直接交付/执行的产物：
   1. index.html              — 零外部依赖可复制网页（逐镜 Copy + Copy All，安全转义 <<<anchor>>>）
   2. all_prompts.txt         — 纯文本整包
   3. prompts/shot_NN.txt     — 剥离序列注释头的干净逐镜 prompt
   4. h3_shots.json           — 下游 MiniMax H3 批量渲染清单（h3_render.py --batch）
   5. omni_jobs.json          — 下游 Gemini Omni 1.2 Flash 批量清单（默认 360p 预览档）
-  6. production_manifest.json — 项目级机器可读总清单（镜数/总时长/字符数/锚点列表）
+  6. rough_cut.edl           — CMX 3600 标准剪辑决策表（含裁切入出点、动作重叠、J/L-Cut 与变速备注）
+  7. rough_cut.fcpxml        — Final Cut Pro XML v1.10 时间线（可直接导入剪映专业版/DaVinci/PR）
+  8. production_manifest.json — 项目级机器可读总清单（含 editorial_timeline / sound_bed / lighting_bible）
 
 用法：
   python3 scripts/compile_manifest.py <shots.md> --out-dir <dir>
@@ -16,12 +18,83 @@
 """
 from __future__ import annotations
 import argparse, html, json, pathlib, re, sys
+from xml.sax.saxutils import escape as xml_escape
 
 SHOT_HDR = re.compile(r"^#\s*shot\s+(\d+)\s*/\s*(\d+)\s*\|(.*)$", re.IGNORECASE)
-META_LINE = re.compile(r"^#\s*(?:start|end)\s+(?:state|continuity)\s*[:：]", re.IGNORECASE)
-DUR_RE = re.compile(r"\bduration\s*:\s*(\d+(?:\.\d+)?)", re.IGNORECASE)
+META_LINE = re.compile(
+    r"^#\s*(?:(?:start|end)\s+(?:state|continuity)|edit|drama|entity\s+glossary)\s*[:：]",
+    re.IGNORECASE,
+)
+EDIT_LINE = re.compile(r"^#\s*edit\s*[:：]\s*(.*)$", re.IGNORECASE)
+DRAMA_LINE = re.compile(r"^#\s*drama\s*[:：]\s*(.*)$", re.IGNORECASE)
+SOUND_BED_LINE = re.compile(r"^#\s*sound_bed\s*[:：]\s*(.*)$", re.IGNORECASE)
+LIGHTING_BIBLE_LINE = re.compile(r"^#\s*lighting_bible\s*[:：]\s*(.*)$", re.IGNORECASE)
+DUR_RE = re.compile(r"\bduration\s*[:：]\s*(\d+(?:\.\d+)?)", re.IGNORECASE)
 RATIO_RE = re.compile(r"\b(16:9|9:16|21:9|1:1|4:3|3:4)\b")
 ANCHOR_RE = re.compile(r"<<<([^<>]+)>>>")
+TRIM_RANGE_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*[-–~]\s*(\d+(?:\.\d+)?)\s*s?\s*$")
+
+
+def _parse_kv_or_json(raw: str) -> dict:
+    s = raw.strip()
+    if not s:
+        return {}
+    if s.startswith("{"):
+        try:
+            obj = json.loads(s)
+            return obj if isinstance(obj, dict) else {}
+        except ValueError:
+            return {}
+    out: dict[str, object] = {}
+    for part in re.split(r"[|;,]+", s):
+        part = part.strip()
+        if not part:
+            continue
+        m = re.match(r"^([A-Za-z0-9_.-]+)\s*[:=：]\s*(.+)$", part)
+        if not m:
+            continue
+        k = m.group(1).strip().lower()
+        v = m.group(2).strip()
+        if v.lower() in {"true", "yes"}:
+            out[k] = True
+        elif v.lower() in {"false", "no"}:
+            out[k] = False
+        else:
+            try:
+                out[k] = float(v) if "." in v else int(v)
+            except ValueError:
+                out[k] = v
+    return out
+
+
+def _sec_to_tc(seconds: float, fps: int = 24) -> str:
+    total_frames = max(0, int(round(seconds * fps)))
+    ff = total_frames % fps
+    total_sec = total_frames // fps
+    ss = total_sec % 60
+    mm = (total_sec // 60) % 60
+    hh = total_sec // 3600
+    return f"{hh:02d}:{mm:02d}:{ss:02d}:{ff:02d}"
+
+
+def _sec_to_fcpxml_time(seconds: float, fps: int = 24) -> str:
+    frames = max(0, int(round(seconds * fps)))
+    return f"{frames}/{fps}s"
+
+
+def parse_project_meta(text: str) -> tuple[dict, dict]:
+    """提取文件顶部的全局 `# sound_bed:` 与 `# lighting_bible:` 声明。"""
+    sound_bed: dict = {}
+    lighting_bible: dict = {}
+    for raw in text.splitlines():
+        line = raw.strip()
+        if m := SOUND_BED_LINE.match(line):
+            parsed = _parse_kv_or_json(m.group(1))
+            sound_bed.update(parsed if parsed else {"desc": m.group(1).strip()})
+        elif m := LIGHTING_BIBLE_LINE.match(line):
+            parsed = _parse_kv_or_json(m.group(1))
+            lighting_bible.update(parsed if parsed else {"desc": m.group(1).strip()})
+    return sound_bed, lighting_bible
 
 
 def parse_blocks(text: str) -> list[dict]:
@@ -32,18 +105,39 @@ def parse_blocks(text: str) -> list[dict]:
 
     for raw in lines:
         stripped = raw.strip()
+        if SOUND_BED_LINE.match(stripped) or LIGHTING_BIBLE_LINE.match(stripped):
+            continue
         m = SHOT_HDR.match(stripped)
         if m:
+            inline_edit = _parse_kv_or_json(m.group(3))
             cur = {
                 "n": int(m.group(1)),
                 "total": int(m.group(2)),
                 "header": stripped,
                 "meta_lines": [],
                 "body_lines": [],
+                "edit": {
+                    k: v for k, v in inline_edit.items()
+                    if k in {
+                        "scale", "facing", "motion_dir", "cut_type", "cut",
+                        "trim_hint", "trim", "trim_in", "trim_out", "subject",
+                        "impact_beat", "overlap_frames", "audio_pre_lap",
+                        "audio_post_lap", "speed",
+                    }
+                },
+                "drama": {},
             }
             blocks.append(cur)
             continue
         if cur is None:
+            continue
+        if em := EDIT_LINE.match(stripped):
+            cur["meta_lines"].append(stripped)
+            cur["edit"].update(_parse_kv_or_json(em.group(1)))
+            continue
+        if dm := DRAMA_LINE.match(stripped):
+            cur["meta_lines"].append(stripped)
+            cur["drama"].update(_parse_kv_or_json(dm.group(1)))
             continue
         if META_LINE.match(stripped):
             cur["meta_lines"].append(stripped)
@@ -56,17 +150,58 @@ def parse_blocks(text: str) -> list[dict]:
             "total": 1,
             "header": "# shot 1 / 1 | single shot",
             "meta_lines": [],
-            "body_lines": lines,
+            "body_lines": [
+                ln for ln in lines
+                if not SOUND_BED_LINE.match(ln.strip()) and not LIGHTING_BIBLE_LINE.match(ln.strip())
+            ],
+            "edit": {},
+            "drama": {},
         }]
 
     parsed: list[dict] = []
-    for idx, b in enumerate(blocks, 1):
+    for b in blocks:
         body = "\n".join(b["body_lines"]).strip()
         dur_m = DUR_RE.search(body)
         ratio_m = RATIO_RE.search(body)
-        duration = int(round(float(dur_m.group(1)))) if dur_m else 10
+        raw_dur = float(dur_m.group(1)) if dur_m else 10.0
+        duration = int(round(raw_dur))
         ratio = ratio_m.group(1) if ratio_m else "9:16"
         anchors = sorted(set(a.strip() for a in ANCHOR_RE.findall(body)))
+
+        edit = b["edit"]
+        trim_in = edit.get("trim_in")
+        trim_out = edit.get("trim_out")
+        if trim_in is None and trim_out is None:
+            hint = edit.get("trim_hint") or edit.get("trim")
+            if isinstance(hint, str):
+                tm = TRIM_RANGE_RE.match(hint)
+                if tm:
+                    trim_in, trim_out = float(tm.group(1)), float(tm.group(2))
+        ti = float(trim_in) if trim_in is not None else 0.0
+        to = float(trim_out) if trim_out is not None else raw_dur
+        if to <= ti or to > raw_dur:
+            ti, to = 0.0, raw_dur
+        speed = float(edit.get("speed") or 1.0)
+        if speed <= 0:
+            speed = 1.0
+        eff_dur = round((to - ti) / speed, 3)
+
+        editorial = {
+            "scale": str(edit.get("scale")).upper() if edit.get("scale") else None,
+            "facing": str(edit.get("facing")).upper() if edit.get("facing") else None,
+            "motion_dir": str(edit.get("motion_dir")) if edit.get("motion_dir") else None,
+            "subject": str(edit.get("subject")) if edit.get("subject") else None,
+            "cut_type": str(edit.get("cut_type") or edit.get("cut") or "hard_cut").lower(),
+            "trim_in": round(ti, 3),
+            "trim_out": round(to, 3),
+            "effective_duration_s": eff_dur,
+            "speed": round(speed, 3),
+            "overlap_frames": int(edit.get("overlap_frames") or 0),
+            "impact_beat": bool(edit.get("impact_beat")),
+            "audio_pre_lap_s": round(float(edit.get("audio_pre_lap") or 0.0), 3),
+            "audio_post_lap_s": round(float(edit.get("audio_post_lap") or 0.0), 3),
+        }
+
         parsed.append({
             "id": f"shot_{b['n']:02d}",
             "n": b["n"],
@@ -76,10 +211,153 @@ def parse_blocks(text: str) -> list[dict]:
             "body": body,
             "char_count": len(body),
             "duration": duration,
+            "raw_duration": raw_dur,
             "aspect_ratio": ratio,
             "anchors": anchors,
+            "editorial": editorial,
+            "drama": b["drama"],
         })
     return parsed
+
+
+def build_edl(title: str, shots: list[dict], fps: int = 24) -> str:
+    """生成 CMX 3600 标准 EDL（零依赖，可直接导入 DaVinci Resolve / PR / 剪映专业版）。"""
+    lines = [
+        f"TITLE: {title}",
+        "FCM: NON-DROP FRAME",
+        "",
+    ]
+    rec_cursor = 0.0
+    for idx, s in enumerate(shots, 1):
+        ed = s["editorial"]
+        src_in = ed["trim_in"]
+        src_out = ed["trim_out"]
+        eff = ed["effective_duration_s"]
+        rec_in = rec_cursor
+        rec_out = rec_cursor + eff
+        reel = s["id"].upper()[:8].ljust(8)
+        lines.append(
+            f"{idx:03d}  {reel} AA/V  C        "
+            f"{_sec_to_tc(src_in, fps)} {_sec_to_tc(src_out, fps)} "
+            f"{_sec_to_tc(rec_in, fps)} {_sec_to_tc(rec_out, fps)}"
+        )
+        lines.append(f"* FROM CLIP NAME: videos/{s['id']}.mp4")
+        notes = [f"CUT={ed['cut_type']}"]
+        if ed["scale"]:
+            notes.append(f"SCALE={ed['scale']}")
+        if ed["facing"]:
+            notes.append(f"FACING={ed['facing']}")
+        if ed["overlap_frames"]:
+            notes.append(f"ACTION_OVERLAP={ed['overlap_frames']}f")
+        if ed["audio_pre_lap_s"] > 0:
+            notes.append(f"J_CUT_PRE_LAP={ed['audio_pre_lap_s']}s")
+        if ed["audio_post_lap_s"] > 0:
+            notes.append(f"L_CUT_POST_LAP={ed['audio_post_lap_s']}s")
+        if abs(ed["speed"] - 1.0) > 1e-3:
+            notes.append(f"SPEED={ed['speed']}x")
+        if ed["impact_beat"]:
+            notes.append("IMPACT_BEAT")
+        lines.append(f"* COMMENT: {' | '.join(notes)}")
+        lines.append("")
+        rec_cursor = rec_out
+    return "\n".join(lines)
+
+
+def build_fcpxml(
+    title: str,
+    shots: list[dict],
+    sound_bed: dict | None = None,
+    fps: int = 24,
+) -> str:
+    """生成 Final Cut Pro XML v1.10 最小合法时间线（零依赖，可被 ElementTree 校验）。"""
+    first_ratio = shots[0]["aspect_ratio"] if shots else "9:16"
+    width, height = (1080, 1920) if first_ratio == "9:16" else (1920, 1080)
+    total_eff = sum(s["editorial"]["effective_duration_s"] for s in shots)
+
+    assets_xml = []
+    for idx, s in enumerate(shots, 1):
+        rid = f"r{idx + 1}"
+        dur_str = _sec_to_fcpxml_time(s["raw_duration"], fps)
+        assets_xml.append(
+            f'    <asset id="{rid}" name="{xml_escape(s["id"])}" '
+            f'src="file://./videos/{xml_escape(s["id"])}.mp4" start="0s" '
+            f'duration="{dur_str}" hasVideo="1" hasAudio="1" format="r1"/>'
+        )
+
+    bed_rid = None
+    if sound_bed:
+        bed_rid = f"r{len(shots) + 2}"
+        bed_file = str(sound_bed.get("file") or "audio/room_tone.wav")
+        bed_name = str(sound_bed.get("name") or "sound_bed")
+        assets_xml.append(
+            f'    <asset id="{bed_rid}" name="{xml_escape(bed_name)}" '
+            f'src="file://./{xml_escape(bed_file)}" start="0s" '
+            f'duration="{_sec_to_fcpxml_time(total_eff, fps)}" hasVideo="0" hasAudio="1"/>'
+        )
+
+    clips_xml = []
+    cursor = 0.0
+    for idx, s in enumerate(shots, 1):
+        rid = f"r{idx + 1}"
+        ed = s["editorial"]
+        offset = _sec_to_fcpxml_time(cursor, fps)
+        start = _sec_to_fcpxml_time(ed["trim_in"], fps)
+        dur = _sec_to_fcpxml_time(ed["effective_duration_s"], fps)
+        markers = []
+        note_parts = [f"cut={ed['cut_type']}"]
+        if ed["scale"]:
+            note_parts.append(f"scale={ed['scale']}")
+        if ed["overlap_frames"]:
+            note_parts.append(f"overlap={ed['overlap_frames']}f")
+        if ed["audio_pre_lap_s"] > 0:
+            note_parts.append(f"j_cut={ed['audio_pre_lap_s']}s")
+        if ed["audio_post_lap_s"] > 0:
+            note_parts.append(f"l_cut={ed['audio_post_lap_s']}s")
+        if abs(ed["speed"] - 1.0) > 1e-3:
+            note_parts.append(f"speed={ed['speed']}x")
+        markers.append(
+            f'            <marker start="{start}" duration="1/{fps}s" '
+            f'value="{xml_escape(" | ".join(note_parts))}"/>'
+        )
+        # Attach global sound bed on the first clip lane=-1 so NLEs span it across the whole timeline
+        extra_bed = ""
+        if idx == 1 and bed_rid:
+            bed_name = str(sound_bed.get("name") or "room_tone")
+            extra_bed = (
+                f'\n            <asset-clip ref="{bed_rid}" lane="-1" offset="{start}" '
+                f'name="{xml_escape(bed_name)}" duration="{_sec_to_fcpxml_time(total_eff, fps)}"/>'
+            )
+        clips_xml.append(
+            f'          <asset-clip ref="{rid}" offset="{offset}" name="{xml_escape(s["id"])}" '
+            f'start="{start}" duration="{dur}">\n'
+            + "\n".join(markers)
+            + extra_bed
+            + "\n          </asset-clip>"
+        )
+        cursor += ed["effective_duration_s"]
+
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<!DOCTYPE fcpxml>\n'
+        '<fcpxml version="1.10">\n'
+        '  <resources>\n'
+        f'    <format id="r1" name="FFVideoFormat{height}p{fps}" frameDuration="1/{fps}s" '
+        f'width="{width}" height="{height}"/>\n'
+        + "\n".join(assets_xml)
+        + '\n  </resources>\n'
+        '  <library>\n'
+        f'    <event name="{xml_escape(title)}">\n'
+        f'      <project name="{xml_escape(title)} Rough Cut">\n'
+        f'        <sequence format="r1" duration="{_sec_to_fcpxml_time(total_eff, fps)}">\n'
+        '          <spine>\n'
+        + "\n".join(clips_xml)
+        + '\n          </spine>\n'
+        '        </sequence>\n'
+        '      </project>\n'
+        '    </event>\n'
+        '  </library>\n'
+        '</fcpxml>\n'
+    )
 
 
 def build_html(title: str, shots: list[dict]) -> str:
@@ -87,9 +365,17 @@ def build_html(title: str, shots: list[dict]) -> str:
     for s in shots:
         escaped_body = html.escape(s["body"])
         escaped_hdr = html.escape(s["header"])
+        ed = s["editorial"]
         meta_html = "".join(
             f"<div class='meta'>{html.escape(line)}</div>" for line in s["meta_lines"]
         )
+        extra_badges = []
+        if ed["scale"]:
+            extra_badges.append(f"<span>{html.escape(ed['scale'])}</span>")
+        if ed["cut_type"] != "hard_cut":
+            extra_badges.append(f"<span>{html.escape(ed['cut_type'])}</span>")
+        if ed["trim_in"] > 0 or ed["trim_out"] < s["raw_duration"]:
+            extra_badges.append(f"<span>trim {ed['trim_in']}–{ed['trim_out']}s</span>")
         cards.append(
             f"""<section class="card" data-shot="{s['id']}">
   <div class="card-head">
@@ -99,6 +385,7 @@ def build_html(title: str, shots: list[dict]) -> str:
         <span>{s['duration']}s</span>
         <span>{html.escape(s['aspect_ratio'])}</span>
         <span>{s['char_count']} chars</span>
+        {"".join(extra_badges)}
       </div>
     </div>
     <button type="button" class="copy-btn" onclick="copyShot('{s['id']}', this)">Copy</button>
@@ -169,7 +456,9 @@ def compile_bundle(
     title: str = "Short-Drama Bundle",
     default_ref: str = "refs/character_sheet.png",
     omni_resolution: str = "360p",
+    fps: int = 24,
 ) -> dict:
+    sound_bed, lighting_bible = parse_project_meta(src_text)
     shots = parse_blocks(src_text)
     if not shots:
         raise ValueError("空输入：未解析到任何 prompt")
@@ -217,17 +506,34 @@ def compile_bundle(
     (out_dir / "omni_jobs.json").write_text(
         json.dumps(omni_jobs, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
+    (out_dir / "rough_cut.edl").write_text(
+        build_edl(title, shots, fps=fps), encoding="utf-8"
+    )
+    (out_dir / "rough_cut.fcpxml").write_text(
+        build_fcpxml(title, shots, sound_bed=sound_bed or None, fps=fps), encoding="utf-8"
+    )
 
     manifest = {
         "title": title,
+        "fps": fps,
         "shot_count": len(shots),
         "total_duration_s": sum(s["duration"] for s in shots),
+        "effective_duration_s": round(sum(s["editorial"]["effective_duration_s"] for s in shots), 3),
         "anchors": sorted({a for s in shots for a in s["anchors"]}),
+        "sound_bed": sound_bed or {
+            "name": "room_tone_default",
+            "desc": "Continuous ambient room tone bed across all cuts (set # sound_bed: in shots.md)",
+            "gain_db": -22,
+            "file": None,
+        },
+        "lighting_bible": lighting_bible or None,
         "files": {
             "html": "index.html",
             "text": "all_prompts.txt",
             "h3_batch": "h3_shots.json",
             "omni_batch": "omni_jobs.json",
+            "edl": "rough_cut.edl",
+            "fcpxml": "rough_cut.fcpxml",
         },
         "shots": [
             {
@@ -237,6 +543,9 @@ def compile_bundle(
                 "char_count": s["char_count"],
                 "anchors": s["anchors"],
                 "prompt_file": f"prompts/{s['id']}.txt",
+                "video_file": f"videos/{s['id']}.mp4",
+                "editorial": s["editorial"],
+                "drama": s["drama"] or None,
             }
             for s in shots
         ],
@@ -248,13 +557,14 @@ def compile_bundle(
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="将 shots.md 编译为 HTML + TXT + H3/Omni 渲染清单")
+    ap = argparse.ArgumentParser(description="将 shots.md 编译为 HTML + TXT + H3/Omni 清单 + EDL/FCPXML 时间线")
     ap.add_argument("input", help="输入的 shots.md / prompt.txt")
     ap.add_argument("--out-dir", required=True, help="交付产物输出目录")
     ap.add_argument("--title", default="Short-Drama Bundle", help="项目标题")
     ap.add_argument("--default-ref", default="refs/character_sheet.png", help="h3_shots.json 默认参考图相对路径")
     ap.add_argument("--omni-resolution", choices=["360p", "720p", "1080p", "4k"], default="360p",
                     help="omni_jobs.json 预设分辨率（默认 360p 金丝雀预览）")
+    ap.add_argument("--fps", type=int, default=24, help="EDL/FCPXML 帧率（默认 24）")
     ap.add_argument("--json", action="store_true", help="输出编译摘要 JSON")
     args = ap.parse_args()
 
@@ -262,7 +572,8 @@ def main() -> int:
         src = pathlib.Path(args.input).read_text(encoding="utf-8", errors="replace")
         manifest = compile_bundle(
             src, pathlib.Path(args.out_dir),
-            title=args.title, default_ref=args.default_ref, omni_resolution=args.omni_resolution,
+            title=args.title, default_ref=args.default_ref,
+            omni_resolution=args.omni_resolution, fps=args.fps,
         )
     except (OSError, ValueError) as exc:
         print(f"[ERROR] {exc}", file=sys.stderr)
@@ -270,8 +581,12 @@ def main() -> int:
     if args.json:
         print(json.dumps(manifest, ensure_ascii=False, indent=2))
     else:
-        print(f"Compiled {manifest['shot_count']} shot(s) ({manifest['total_duration_s']}s) -> {args.out_dir}")
+        print(
+            f"Compiled {manifest['shot_count']} shot(s) "
+            f"(raw {manifest['total_duration_s']}s / cut {manifest['effective_duration_s']}s) -> {args.out_dir}"
+        )
         print(f"  HTML: {args.out_dir}/index.html | H3: h3_shots.json | Omni: omni_jobs.json")
+        print(f"  NLE:  {args.out_dir}/rough_cut.edl | {args.out_dir}/rough_cut.fcpxml")
     return 0
 
 

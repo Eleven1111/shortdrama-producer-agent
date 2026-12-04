@@ -44,6 +44,15 @@ ZH_HINTS = {
     '对峙': 'standoff confrontation two-shot', '法庭': 'courtroom legal hearing trust',
     '晚宴': 'charity gala banquet champagne', '银发': 'elderly family dignity reversal',
     '喜剧': 'comedy deadpan match-cut',
+    '茶餐厅': 'cha-chaan-teng diner booth frame-within-frame vertical',
+    '卡座': 'booth table confrontation over-the-shoulder vertical',
+    '电梯': 'elevator metal gate claustrophobic vertical standoff',
+    '窄巷': 'narrow wet alley neon rain night vertical ambush',
+    '审讯室': 'interrogation room single overhead lamp subtext standoff',
+    '巴掌': 'slap impact-beat action-overlap double-take two-camera',
+    '动作重叠': 'action-overlap double-take impact-beat kinetic editing',
+    '声画错位': 'j-cut l-cut audio pre-lap post-lap editorial bridge',
+    '港片': 'hong-kong kinetic editing spatial blocking subtext vertical',
 }
 
 

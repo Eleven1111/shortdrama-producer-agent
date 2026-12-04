@@ -27,6 +27,9 @@ RUBRIC_ITEMS = [
     'character_count', 'hands_formed', 'identity_consistency', 'prop_consistency',
     'no_floating', 'no_smearing', 'no_look_at_lens', 'no_slow_motion',
     'no_onscreen_text', 'not_3d_render', 'diegetic_audio', 'shutter_cadence',
+    # 3-5 shot rough-cut sequence editorial & dramaturgy probes (v4.4)
+    'eyeline_match', 'scale_progression', 'pacing_waveform', 'jl_cut_bridge',
+    'impact_weight', 'cliffhanger_cut', 'room_tone_glue',
 ]
 
 

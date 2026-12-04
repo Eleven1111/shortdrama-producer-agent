@@ -35,6 +35,8 @@ REQUIRED_PHRASES = {
         (r'references/dialects/minimax-h3\.md', 'MiniMax H3 方言卡'),
         (r'references/dialects/other-models\.md', '跨模型方言卡'),
         (r'scripts/compile_manifest\.py', '交付清单编译器'),
+        (r'scripts/edit_check\.py', '剪辑文法与戏剧节奏确定性门禁'),
+        (r'scripts/rough_cut\.py', '本地粗剪装配器'),
         (r'scripts/frame_handoff\.py', '本地抽帧交接器'),
         (r'scripts/craft_lint\.py', '跨模型工艺与运动物理检查器'),
         (r'scripts/script_lint\.py', '剧本去AI味与反派漂白检查器'),
@@ -42,7 +44,21 @@ REQUIRED_PHRASES = {
         (r'scripts/cut_audit_frames\.py', '两段式精准 Seek 切点审片工具'),
         (r'references/series-microdrama-protocol\.md', '连载微短剧全链路工业协议'),
         (r'references/animation-and-emotional-short\.md', '情感成长与动画短片工艺卡'),
+        (r'references/craft_hk_dramaturgy\.md', '港式戏剧动力学工艺卡'),
+        (r'references/craft_hk_kinetic_editing\.md', '港式动作与情绪剪辑工艺卡'),
         (r'references/post-cut-and-qa\.md', '后期精剪与独立多模态审片协议'),
+    ],
+    'references/craft_hk_dramaturgy.md': [
+        (r'scene_meat', '戏肉账本字段'),
+        (r'power_shift', '权力反转字段'),
+        (r'Pacing Flatline', '节奏平直门禁'),
+        (r'Cliffhanger Gate', '集尾高点截断门禁'),
+    ],
+    'references/craft_hk_kinetic_editing.md': [
+        (r'Action Overlap', '动作重叠剪辑'),
+        (r'Dynamic ASL', '动态节奏变速'),
+        (r'audio_pre_lap', 'J-Cut 声画错位'),
+        (r'sound_bed', '全局声景粘合层'),
     ],
     'references/series-microdrama-protocol.md': [
         (r'BNDT', '逆向叙事依赖树'),
@@ -147,9 +163,16 @@ def check_manifest_and_version(errors: list[str]) -> None:
     vm = re.search(r'(?m)^\s*version:\s*"?([\d.]+)"?\s*$', skill_head)
     if not vm or vm.group(1) != mv:
         errors.append(f'版本号不一致: manifest={mv} SKILL.md={vm.group(1) if vm else None}')
-    readme_head = (ROOT / 'README.md').read_text(encoding='utf-8')[:1200]
+    readme_full = (ROOT / 'README.md').read_text(encoding='utf-8')
+    readme_head = readme_full[:1200]
     if f'version-{mv}-blue' not in readme_head:
         errors.append(f'README.md 版本徽章与 manifest ({mv}) 不一致')
+    if f'v{mv}' not in readme_head:
+        errors.append(f'README.md 中文首段版本号与 manifest ({mv}) 不一致')
+    if re.search(r'shortdrama-producer-agent \(v(?!' + re.escape(mv) + r'\b)[\d.]+\)', readme_full):
+        errors.append(f'README.md 英文 Overview 版本号与 manifest ({mv}) 存在漂移')
+    if re.search(r'manifest\.json[^\n]*\(v(?!' + re.escape(mv) + r'\b)[\d.]+\)', readme_full):
+        errors.append(f'README.md 目录树 manifest.json 版本注释与 manifest ({mv}) 存在漂移')
 
     decl_refs = set(m.get('dependencies', {}).get('references', []))
     for p in sorted((ROOT / 'references').rglob('*.md')):

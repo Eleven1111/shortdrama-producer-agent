@@ -52,6 +52,21 @@
     {
       "id": "c12", "mode": "drama", "shots": 3, "probes": ["axis_180", "camera_relative_direction"],
       "idea": "两个人隔着桌子谈判，气氛紧张"
+    },
+    {
+      "id": "s01", "mode": "sequence", "shots": 4,
+      "probes": ["eyeline_match", "scale_progression", "jl_cut_bridge", "room_tone_glue"],
+      "idea": "茶餐厅卡座里两人无声试探，一方推茶杯过桌沿、另一方暗查杯底纸条，侍应生擦镜后人去茶空"
+    },
+    {
+      "id": "s02", "mode": "sequence", "shots": 4,
+      "probes": ["impact_weight", "scale_progression", "pacing_waveform", "jl_cut_bridge"],
+      "idea": "私密包间内主角被触碰底线，双机位动作重叠反手扇巴掌并扫碎茶杯，切旁观者死寂反应特写"
+    },
+    {
+      "id": "s03", "mode": "sequence", "shots": 4,
+      "probes": ["axis_180", "pacing_waveform", "cliffhanger_cut", "room_tone_glue"],
+      "idea": "雨夜旧式铁闸电梯里两人对峙，楼层灯跳红倒计时，铁闸合拢夹断对视瞬间强切黑屏"
     }
   ]
 }

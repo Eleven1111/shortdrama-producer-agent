@@ -203,7 +203,36 @@ def validate_world_state(state: dict, *, outline_text: str | None = None) -> dic
                 )
                 break
 
-    # 6. Optional outline matrix audit
+    # 6. Optional dramatic_ledger (HK Dramatic Ledger: scene_meat / power_shift / info_gap / ticking_clock)
+    dramatic_ledger = state.get("dramatic_ledger")
+    dramatic_scenes = 0
+    if isinstance(dramatic_ledger, list) and dramatic_ledger:
+        dramatic_scenes = len(dramatic_ledger)
+        flat_run = 0
+        for idx, sc in enumerate(dramatic_ledger):
+            if not isinstance(sc, dict):
+                errors.append(f"dramatic_ledger[{idx}] 必须为对象")
+                continue
+            sid = str(sc.get("scene_id") or f"S{idx + 1}")
+            has_drive = any(
+                bool(sc.get(k))
+                for k in ("power_shift", "info_gap", "ticking_clock", "scene_meat")
+            )
+            if not has_drive:
+                flat_run += 1
+                if flat_run == 2:
+                    warnings.append(
+                        f"WARNING: Pacing Flatline（节奏平直）— dramatic_ledger 截至 `{sid}` 连续 2 场缺少"
+                        " power_shift / info_gap / ticking_clock / scene_meat 推进"
+                    )
+            else:
+                flat_run = 0
+            if sc.get("is_episode_end") and sc.get("incomplete_action") is False:
+                warnings.append(
+                    f"集尾未满足高点截断（Cliffhanger Gate）：场 `{sid}` 标记为集尾但 incomplete_action=false"
+                )
+
+    # 7. Optional outline matrix audit
     outline_metrics: dict = {}
     if outline_text:
         outline_metrics = _audit_outline_lines(outline_text.splitlines(), monetization, warnings)
@@ -220,6 +249,7 @@ def validate_world_state(state: dict, *, outline_text: str | None = None) -> dic
             "chekhov_props": len(seen_prop_ids),
             "twist_mechanisms_logged": len(mech_keys),
             "episode_plan_rows": ep_plan_count,
+            "dramatic_ledger_scenes": dramatic_scenes,
             **outline_metrics,
         },
     }
