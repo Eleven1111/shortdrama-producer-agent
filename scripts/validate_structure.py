@@ -37,8 +37,18 @@ REQUIRED_PHRASES = {
         (r'scripts/compile_manifest\.py', '交付清单编译器'),
         (r'scripts/frame_handoff\.py', '本地抽帧交接器'),
         (r'scripts/craft_lint\.py', '跨模型工艺与运动物理检查器'),
+        (r'scripts/script_lint\.py', '剧本去AI味与反派漂白检查器'),
+        (r'scripts/world_state_check\.py', '五维世界状态账本与BNDT校验器'),
         (r'scripts/cut_audit_frames\.py', '两段式精准 Seek 切点审片工具'),
+        (r'references/series-microdrama-protocol\.md', '连载微短剧全链路工业协议'),
         (r'references/post-cut-and-qa\.md', '后期精剪与独立多模态审片协议'),
+    ],
+    'references/series-microdrama-protocol.md': [
+        (r'BNDT', '逆向叙事依赖树'),
+        (r'world-state\.json', '五维世界状态账本'),
+        (r'静音测试', 'Mute Test 静音视觉检验'),
+        (r'早切 2 秒', 'Button 早切法则'),
+        (r'50 分制', '50 分制放行闸门'),
     ],
     'references/narrative-blueprints.md': [
         (r'Story & Subtext Gate', '纯叙事与潜台词前置门禁'),
@@ -73,6 +83,7 @@ PLACEHOLDER_RE = re.compile(r'\b(TODO|TBD|FIXME|XXX)\b')
 PERSONAL_PATH_RE = re.compile(r'/Users/[A-Za-z0-9._-]+/')
 MD_LINK_RE = re.compile(r'\[[^\]]*\]\(([^)]+)\)')
 BACKTICK_PATH_RE = re.compile(r'`((?:references|scripts|eval|docs)/[A-Za-z0-9_./-]+\.(?:md|py|json|gz))`')
+BARE_MD_RE = re.compile(r'`([a-z0-9_-]+\.md)`')
 
 
 def check_entrypoints(errors: list[str]) -> None:
@@ -100,9 +111,10 @@ def check_required(errors: list[str]) -> None:
 
 
 def check_links(errors: list[str]) -> None:
+    all_md_names = {p.name for p in ROOT.rglob('*.md') if '.git' not in p.parts}
     for path in ROOT.rglob('*.md'):
         rel = path.relative_to(ROOT).as_posix()
-        if any(part in ('.git', 'out', 'experimental') for part in path.parts) or rel == 'checkpoint.md':
+        if any(part in ('.git', 'out') for part in path.parts) or rel == 'checkpoint.md':
             continue
         text = path.read_text(encoding='utf-8', errors='replace')
         targets = set()
@@ -115,6 +127,9 @@ def check_links(errors: list[str]) -> None:
         for t, base in targets:
             if not (base / t).exists():
                 errors.append(f'死链: {rel} -> {t}')
+        for bare in BARE_MD_RE.findall(text):
+            if bare not in all_md_names and bare not in {'shots.md', 'ep.md', 'outline.md'}:
+                errors.append(f'裸文件名死引用: {rel} -> `{bare}`')
 
 
 def check_manifest_and_version(errors: list[str]) -> None:
@@ -124,6 +139,9 @@ def check_manifest_and_version(errors: list[str]) -> None:
     vm = re.search(r'(?m)^\s*version:\s*"?([\d.]+)"?\s*$', skill_head)
     if not vm or vm.group(1) != mv:
         errors.append(f'版本号不一致: manifest={mv} SKILL.md={vm.group(1) if vm else None}')
+    readme_head = (ROOT / 'README.md').read_text(encoding='utf-8')[:1200]
+    if f'version-{mv}-blue' not in readme_head:
+        errors.append(f'README.md 版本徽章与 manifest ({mv}) 不一致')
 
     decl_refs = set(m.get('dependencies', {}).get('references', []))
     for p in sorted((ROOT / 'references').rglob('*.md')):
@@ -222,7 +240,8 @@ def main() -> int:
         for e in errors:
             print(f'  - {e}')
         return 1
-    print('v4.0 结构防腐校验全部通过（单源入口/manifest全覆盖/零死链/4标准模板全绿/零隐私路径）。')
+    mv = json.loads((ROOT / 'manifest.json').read_text(encoding='utf-8')).get('version', '?')
+    print(f'v{mv} 结构防腐校验全部通过（单源入口/manifest全覆盖/零死链/README同步/4标准模板全绿/零隐私路径）。')
     return 0
 
 

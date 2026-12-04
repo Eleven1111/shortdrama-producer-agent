@@ -1,4 +1,9 @@
 {
+  "meta": {
+    "sample_size": 2,
+    "genre_scope": "English action/crime feature films (reference only)",
+    "scope_warning": "n=2 长片参考统计，仅作欧美动作长片对照；严禁作为竖屏商业微短剧第 1 集开场节拍约束"
+  },
   "acts": {
     "act1 (1-49)": {
       "scene_count": 32,

@@ -1,10 +1,10 @@
 # shortdrama-producer-agent
 
-**模块化 AI 视频与短剧制片编译器（v4.0）** — 从一句大白话、一个热帖或一张梗图，端到端产出过闸的跨模型视频 Prompt、视觉+声纹双锁连续性设定与下游可执行渲染 Manifest。
+**模块化 AI 视频与短剧制片编译器（v4.3.0）** — 从一句大白话、一个热帖或一张梗图，端到端产出过闸的跨模型视频 Prompt、60–100 集商业竖屏微短剧工业剧本与状态账本、视觉+声纹双锁连续性设定与下游可执行渲染 Manifest。
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-4.0.0-blue.svg)](manifest.json)
-[![Corpus](https://img.shields.io/badge/corpus-7%2C824%20real%20prompts-green.svg)](scripts/seedance_corpus.jsonl.gz)
+[![Version](https://img.shields.io/badge/version-4.3.0-blue.svg)](manifest.json)
+[![Corpus](https://img.shields.io/badge/corpus-1%2C070%20clean%20patterns-green.svg)](scripts/seedance_corpus.jsonl.gz)
 [![Dependencies](https://img.shields.io/badge/dependencies-python3%20stdlib%20only-brightgreen.svg)](scripts)
 [![CI](https://github.com/Eleven1111/shortdrama-producer-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/Eleven1111/shortdrama-producer-agent/actions/workflows/ci.yml)
 

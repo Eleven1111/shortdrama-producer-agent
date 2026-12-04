@@ -1,5 +1,6 @@
 {
-  "meta": "CHB Top 5 主角跨场次密度",
-  "note": "act_density 是该角色在每个 act 的 prompt 引用次数（不是镜头数）",
+  "meta": "CHB 角色跨场次密度占位文件",
+  "status": "empty_placeholder",
+  "note": "源提取未生成有效角色轨迹（top 为空）。实际跨集角色状态与出场追踪请使用 world-state.json + scripts/world_state_check.py。",
   "top": {}
 }

@@ -1,0 +1,230 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""script_lint.py — 短剧/微短剧剧本确定性医生检查器（零依赖）。
+
+用法：
+  python3 scripts/script_lint.py <script.md> [--mode generic|microdrama] [--strict] [--json]
+
+覆盖五大剧本高发失效模态（对应 Stage 3B 剧本医生通道）：
+  1. AI-ism 黑名单：负向排比（不是X而是Y / 不仅仅是X更是Y）、咨询体抽象词、戏剧性残句、鸡汤式结尾
+  2. 不可拍心理描写：动作行直接写“内心十分愤怒 / 心里盘算着 / 意识到”等摄影机拍不到的词
+  3. 反派 RLHF 漂白预警：反派突兀忏悔/自我说教（如“我错了，我不该这么做”）
+  4. 竖屏微短剧对白体量与句长（--mode microdrama）：有效中文对白 200–300 字目标、单句 >15 字预警
+  5. 竖屏制式完整度（--mode microdrama）：≥3 种景别标记与集尾悬念断切/钩子标记
+"""
+from __future__ import annotations
+import argparse, json, pathlib, re, sys
+
+CJK_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff]")
+
+AI_NEG_PARALLEL_RE = re.compile(
+    r"(?:不仅仅是|不仅是|这并非|并非)[^，。；！？\n]{1,28}[，,]?\s*(?:更是|而是)"
+    r"|不是[^，。；！？\n]{1,18}[，,]?\s*而是"
+    r"|\bnot\s+just\s+[^.,;!\n]{1,35},?\s+but\s+(?:also\s+)?"
+    r"|\bit'?s\s+not\s+about\s+[^.,;!\n]{1,35}[,;.]?\s*it'?s\s+about\b",
+    re.I,
+)
+
+AI_BUZZWORD_RE = re.compile(
+    r"(?:深度挖掘|深入剖析|错综复杂|赋能|重塑|帷幕(?:缓缓)?拉开|暗流涌动|命运的齿轮|悄然转动)"
+    r"|\b(?:delve\s+into|intricate\s+tapestry|testament\s+to|unraveling\s+the\s+fabric)\b",
+    re.I,
+)
+
+AI_FRAGMENT_RE = re.compile(
+    r"(?:结果呢[？?]\s*一片混乱|答案是[？?]|后果呢[？?])",
+    re.I,
+)
+
+CHICKEN_SOUP_RE = re.compile(
+    r"(?:这(?:个故事)?告诉我们|归根结底|人生(?:就是|本就)如此|真正的(?:爱|强者|赢家|成长)|或许这就是命运)"
+    r"|\b(?:in\s+the\s+end,?\s+(?:we\s+all\s+learn|true\s+strength|love\s+conquers))\b",
+    re.I,
+)
+
+UNFILMABLE_PSYCH_RE = re.compile(
+    r"(?:内心(?:十分|非常|无比|一阵|深处)?(?:愤怒|震惊|痛苦|绝望|煎熬|崩溃|窃喜|暗爽|复杂|挣扎)"
+    r"|心里(?:暗想|盘算着|明白|知道|想着|冷笑|一阵发凉)"
+    r"|脑海中(?:浮现|闪过|盘算)|暗自下定决心|意识到自己)"
+    r"|\b(?:feels?\s+deeply\s+(?:angry|betrayed|conflicted|shocked)|realizes?\s+in\s+(?:his|her|their)\s+heart)\b",
+    re.I,
+)
+
+VILLAIN_BLEACH_RE = re.compile(
+    r"(?:我错了[，,。！!]?\s*(?:请原谅|我忏悔|我不该|是我太贪心)|我不该这么做|我终于明白了爱的真谛)"
+    r"|\b(?:I\s+was\s+wrong,?\s+please\s+forgive\s+me|I\s+shouldn'?t\s+have\s+done\s+this)\b",
+    re.I,
+)
+
+SHOT_SIZE_RE = re.compile(
+    r"(大远景|远景|全景|中全景|中景|中近景|近景|大特写|特写|过肩|插入镜|\b(?:EWS|ELS|WS|LS|MWS|MS|MCU|CU|ECU|OTS|INSERT)\b)",
+    re.I,
+)
+
+CLIFFHANGER_RE = re.compile(
+    r"(?:🎣|黑屏断切|黑屏|切黑|骤停|戛然而止|留扣|早切|\bButton\b|\bCliffhanger\b|SMASH\s+CUT\s+TO\s+BLACK)",
+    re.I,
+)
+
+# Dialogue extraction: `角色名（提示）："台词"` or `角色名：台词`
+DIALOGUE_LINE_RE = re.compile(
+    r"^\s*(?![#>\-\*△♪📺🎣【\[])"
+    r"(?P<speaker>[\u4e00-\u9fffA-Za-z0-9_]{1,12})"
+    r"(?:[（(][^）)\n]{0,24}[）)])?\s*[:：]\s*"
+    r"(?P<utterance>.+?)\s*$"
+)
+QUOTE_STRIP_RE = re.compile(r'^[“"「『]+|[”"」』]+$')
+SENTENCE_SPLIT_RE = re.compile(r"[。！？!?；;\n]+")
+
+
+def extract_dialogue_lines(text: str) -> list[tuple[str, str]]:
+    """Extract (speaker, utterance) pairs from screenplay/microdrama text."""
+    results: list[tuple[str, str]] = []
+    meta_prefixes = {"集号", "剧名", "主爽点", "上集钩子", "关键词", "场号", "地点", "人物", "时间", "音效", "配乐", "备注"}
+    for line in text.splitlines():
+        m = DIALOGUE_LINE_RE.match(line)
+        if not m:
+            continue
+        speaker = m.group("speaker").strip()
+        if speaker in meta_prefixes:
+            continue
+        utt = QUOTE_STRIP_RE.sub("", m.group("utterance").strip())
+        # Strip trailing hook/preview tags
+        utt = re.sub(r"[🎣📺].*$", "", utt).strip()
+        if utt:
+            results.append((speaker, utt))
+    return results
+
+
+def lint_script(text: str, *, mode: str = "generic") -> dict:
+    """Return structured dict with errors, warnings, and metrics."""
+    errors: list[str] = []
+    warnings: list[str] = []
+
+    # 1. AI-ism blacklist
+    neg_hits = [m.group(0) for m in AI_NEG_PARALLEL_RE.finditer(text)]
+    if neg_hits:
+        uniq = " / ".join(dict.fromkeys(neg_hits[:4]))
+        errors.append(
+            f"命中 AI-ism 负向排比句式（`{uniq}`）—— 改写为具体动作或带潜台词的短对白"
+        )
+
+    buzz_hits = [m.group(0) for m in AI_BUZZWORD_RE.finditer(text)]
+    if buzz_hits:
+        uniq = " / ".join(dict.fromkeys(buzz_hits[:5]))
+        warnings.append(
+            f"命中 AI-ism 咨询体/书面抽象词（`{uniq}`）—— 替换为摄影机可拍的物理细节"
+        )
+
+    frag_hits = [m.group(0) for m in AI_FRAGMENT_RE.finditer(text)]
+    if frag_hits:
+        warnings.append(
+            f"命中 AI-ism 戏剧性残句（`{frag_hits[0]}`）—— 直接用画面结果展示，禁自问自答"
+        )
+
+    non_empty = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    tail_block = "\n".join(non_empty[-3:])
+    m_soup = CHICKEN_SOUP_RE.search(tail_block)
+    if m_soup:
+        errors.append(
+            f"结尾命中鸡汤式主题升华（`{m_soup.group(0)}`）—— 遵循晚进早出，切在冲突/反应瞬间"
+        )
+
+    # 2. Unfilmable internal psychology
+    psych_hits = [m.group(0) for m in UNFILMABLE_PSYCH_RE.finditer(text)]
+    if psych_hits:
+        uniq = " / ".join(dict.fromkeys(psych_hits[:4]))
+        errors.append(
+            f"动作描写命中不可拍心理活动（`{uniq}`）—— 改为摄影机可见的外显物理动作（如指节发白、停顿、避开视线）"
+        )
+
+    # 3. Villain RLHF bleaching warning
+    m_bleach = VILLAIN_BLEACH_RE.search(text)
+    if m_bleach:
+        warnings.append(
+            f"疑似反派 RLHF 道德漂白/突兀忏悔（`{m_bleach.group(0)}`）—— 核查是否符合人物工具理性，严禁无铺垫洗白"
+        )
+
+    # 4. Dialogue & microdrama metrics
+    dlg_lines = extract_dialogue_lines(text)
+    total_cjk_dlg = sum(len(CJK_RE.findall(u)) for _, u in dlg_lines)
+    long_sentences: list[tuple[str, int]] = []
+    for _, utt in dlg_lines:
+        for seg in SENTENCE_SPLIT_RE.split(utt):
+            seg_cjk = len(CJK_RE.findall(seg))
+            if seg_cjk > 15:
+                long_sentences.append((seg.strip()[:24], seg_cjk))
+
+    shot_sizes = sorted({m.group(1).upper() for m in SHOT_SIZE_RE.finditer(text)})
+    has_cliffhanger = bool(CLIFFHANGER_RE.search("\n".join(non_empty[-6:])))
+
+    if mode == "microdrama":
+        if total_cjk_dlg > 320:
+            warnings.append(
+                f"竖屏单集有效中文对白 {total_cjk_dlg} 字（超出 200–300 字区间），易拖慢 60–90s 节奏 —— 压缩寒暄并用动作替代"
+            )
+        if len(long_sentences) >= 2 or any(n > 22 for _, n in long_sentences):
+            sample = ", ".join(f"「{s}…」({n}字)" for s, n in long_sentences[:3])
+            warnings.append(
+                f"竖屏单句对白超 15 字上限（共 {len(long_sentences)} 句：{sample}）—— 拆短句增强口语刀感"
+            )
+        if len(shot_sizes) < 3:
+            warnings.append(
+                f"竖屏剧本景别标注不足 3 种（当前 {len(shot_sizes)} 种：{shot_sizes}）—— 补齐全景/中景/特写等节奏反差"
+            )
+        if not has_cliffhanger:
+            warnings.append(
+                "集尾未检测到强卡点/早切断切标记（如 🎣 / 黑屏断切 / Button）—— 核查是否出现软结局"
+            )
+
+    return {
+        "mode": mode,
+        "errors": errors,
+        "warnings": warnings,
+        "metrics": {
+            "dialogue_lines": len(dlg_lines),
+            "dialogue_cjk_chars": total_cjk_dlg,
+            "over_15_char_sentences": len(long_sentences),
+            "shot_sizes_found": shot_sizes,
+            "has_tail_cliffhanger": has_cliffhanger,
+        },
+    }
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="短剧/微短剧剧本确定性医生检查器")
+    ap.add_argument("file", nargs="?", help="剧本文件路径；缺省读 stdin")
+    ap.add_argument("--mode", choices=["generic", "microdrama"], default="generic")
+    ap.add_argument("--strict", action="store_true", help="将 warning 也视为非零退出码")
+    ap.add_argument("--json", action="store_true")
+    a = ap.parse_args()
+
+    if a.file:
+        text = pathlib.Path(a.file).read_text(encoding="utf-8", errors="replace")
+    elif not sys.stdin.isatty():
+        text = sys.stdin.read()
+    else:
+        ap.print_help()
+        return 1
+
+    res = lint_script(text, mode=a.mode)
+    if a.json:
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+    else:
+        for e in res["errors"]:
+            print(f"[ERROR] {e}")
+        for w in res["warnings"]:
+            print(f"[WARN]  {w}")
+        if not res["errors"] and not res["warnings"]:
+            m = res["metrics"]
+            print(
+                f"script_lint 通过（mode={a.mode} | 对白 {m['dialogue_lines']} 行 / "
+                f"{m['dialogue_cjk_chars']} 字 | 景别 {len(m['shot_sizes_found'])} 种）"
+            )
+    if res["errors"] or (a.strict and res["warnings"]):
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

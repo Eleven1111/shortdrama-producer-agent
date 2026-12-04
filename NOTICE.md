@@ -23,21 +23,14 @@ documentation, and service behaviour remain the property of their respective own
 
 采集只经由公开页面，未使用平台账号凭据，未调用其生成接口，未消耗他人额度。
 
-## 语料里究竟存了什么（请如实理解）
+## 语料里究竟存了什么（v4.3 版权脱敏升级）
 
-**语料 `seedance_corpus.jsonl.gz`（7,824 条）保存的是源项目 prompt 的原始文本**，
-包含其原有的锚点标识与描写。这一点不做含糊表述。
+自 v4.3 起，**`scripts/seedance_corpus.jsonl.gz` 已彻底剥离第三方原始 prompt 正文**（体量由 27.7 MB 降至约 103 KB），当前仅分发两类无版权争议的内容：
 
-匿名化发生在**检索输出环节**（`scripts/seedance_search.py` 的 `strip_copyright`），
-每次检索交给模型的文本会：
+- **派生结构指纹**（由公开页面 7,824 条资产的元数据汇总而来，仅保留 `scene_type`、`job_set_type`、平均字符/参考槽密度与分段计数，**不含任何原始故事、对白、歌词或角色专名**）；
+- **原创竖屏微短剧与商业短剧范式卡**（本项目原创中/英文 MIT 样板，覆盖豪门退婚、遗嘱悬疑、职场反杀、银发逆袭、出海法庭/晚宴、古装武侠、年代生活流与喜剧 Match Cut）。
 
-- 把资产锚点替换为 `<<<CHARACTER_1>>>` / `<<<PROP_2>>>` 等匿名标签；
-- 把正文中出现的源项目角色专名一并匿名化；
-- 按内容特征剥离台词与歌词原文，仅保留时间码结构。
-
-已从仓库中**移除且不再分发**的内容：源项目创作者的账号标识（`user_*`）与素材直链
-（CloudFront URL）。`references/reference_registry.json` 只保留 `name` 与 `category`
-两个字段。
+已从仓库中**移除且不再分发**的内容：第三方原始 prompt 正文、创作者账号标识（`user_*`）与素材直链（CloudFront URL）。`references/reference_registry.json` 只保留 `name` 与 `category` 两个字段。
 
 ## 用途与边界
 

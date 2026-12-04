@@ -1,18 +1,18 @@
 ---
 name: shortdrama-producer
-description: "AI 短剧与视频制片编译器（v4.2.0）：纯叙事盲读门禁、长故事片前置神仙会、按节拍配时（3–6s 短镜优先）、Asset SSOT 母板锁、craft_lint 校验、高清切点审片与 Manifest 导出（默认只出文本不自动付费渲染）。"
+description: "AI 短剧与视频制片编译器（v4.3.0）：纯叙事盲读、60–100 集商业竖屏微短剧工业协议（DSR/BNDT/五维状态账本/去AI味/反派去漂白/双轨分镜）、3–6s 短镜优先、Asset SSOT 母板锁、craft_lint/script_lint/world_state_check 校验与 Manifest 导出（默认只出文本不自动付费渲染）。"
 license: MIT
 user-invocable: true
 tags: [seedance, gemini-omni, minimax-h3, video-prompt, short-drama, workflow, compiler, cross-model, voice-lock]
 metadata:
-  version: "4.2.0"
+  version: "4.3.0"
   copyright: "Copyright (c) 2026 Eleven1111"
   author:
     name: "Eleven1111"
     github: "https://github.com/Eleven1111"
 ---
 
-# shortdrama-producer (v4.2.0)
+# shortdrama-producer (v4.3.0)
 
 > 由 `scripts/build_entrypoints.py` 单源生成。**按需加载原则**：每次任务只读取命中的 **1 份体裁/工艺卡 + 1 份目标模型方言卡**，禁止全量通读 `references/`。
 
@@ -28,7 +28,8 @@ Use proactively for Seedance 2.5 / Gemini Omni 1.2 / MiniMax H3 / Kling / Veo / 
    - Input routing: `≥3 dims` (≤30s) → generate immediately · `1–2 dims` → ≤2 option questions · `near-zero` → offer 3 concrete directions · `>30s` story film or `script-only` outline → proactively propose 1-round lightweight symposium (with Devil's Advocate) before locking shotlist.
 2. **Step 1 — Pure Narrative Gate FIRST, Then Genre Card & Dialect** (check char budget BEFORE writing):
    - **Step 1A Story & Subtext Gate** (`references/narrative-blueprints.md` §0.5): For drama/action, write a **zero-camera-jargon narrative prose piece** (hidden motivation/subtext, emotional turning beats, physical trigger causality, pivotal dialogue visual proof) and pass a zero-context blind read BEFORE touching shotlists.
-   - **Cinematography & AI-Motion Physics** (`references/cinematography-and-blocking.md`): **Beat-driven duration** — default **`3–6s`** for single-action/reaction/insert/transition shots (`5–6s` on H3); reserve **`8–12s` Unified Dramatic Units (2–3 motivated cuts)** ONLY for continuous multi-beat dialogue/blocking. **Elide transit** (no rear-chase running); **floor-object perspective** (high-angle/full-body + `no counter/pedestal`); **restrained micro-acting** (90% stillness anchor); realistic wuxia anti-slop.
+   - **Commercial Series / Vertical Microdrama (60–100 eps)** (`references/series-microdrama-protocol.md`, load ONLY for multi-episode series): Run DSR 5-stage decoupled pipeline — Logline stress test & Series Bible (4-tier villain ladder + Character Voice Bible) → 5-batch season arc + BNDT backward prop tree + 🔥/💰 matrix → 4-beat 90s skeleton (Mute Test + Early-Cut 2s Button) + Script-Doctor pass (anti-AI-ism, anti-villain-bleaching) → Live-Action 14-field / AI Dual-Track shotlist → 50-point gate + `world-state.json` update.
+   - **Cinematography & AI-Motion Physics** (`references/cinematography-and-blocking.md`): **Beat-driven duration** — default **`3–6s`** for single-action/reaction/insert/transition shots (`5–6s` on H3); reserve **`8–12s` Unified Dramatic Units (2–3 motivated cuts)** ONLY for continuous multi-beat dialogue/blocking. **Elide transit** (no rear-chase running); **floor-object perspective** (high-angle/full-body + `no counter/pedestal`); **9:16 Y/Z-axis + OLED safe zone (`660×960 px`)**; **restrained micro-acting** (90% stillness anchor); realistic wuxia anti-slop.
    - **Target Engine Dialect** (read ONLY the one needed):
      - Seedance 2.0/2.5 / Dreamina → `references/dialects/seedance.md` (≤5,000 chars hard cap; Chinese or English native)
      - Gemini Omni 1.2 Flash → `references/dialects/gemini-omni.md` (3–15s default, 3–10s FL2V/extend, `16:9`/`9:16`, dual `single` / 2–3 cut `unit` mode, Flow black-bar & safety-word table, Chinese TTS loop)
@@ -41,9 +42,8 @@ Use proactively for Seedance 2.5 / Gemini Omni 1.2 / MiniMax H3 / Kling / Veo / 
    - **Unspoiled Start Frames** (never spoil standoff/result at 0.0s; on Flow `prominent people` blocks, fall back to scene-lit 3/4-profile start frames + `FL2V`) + **Voice Identity Lock** (Rung 1 native → Rung 2 unified TTS → Rung 3 text spec).
    - Cross-unit continuation: extract actual last frame via `python3 scripts/frame_handoff.py <prev.mp4>` before writing next unit; never chain off unverified planned states.
 5. **Step 4 — Deterministic Gates, Manifest & Post-Cut Multimodal QA** (`references/prompt-templates.md`, `references/post-cut-and-qa.md`):
-   - All checkers auto-run `scripts/craft_lint.py` (catches rear-chase locomotion, dance-wushu, VFX leaks, ≥4 ping-pong cuts, Flow traps, floor-object counter hallucination, and ≥10s single-shot duration bloat):
-   - Seedance: `python3 scripts/diagnose_prompt.py <file> --strict` · Omni 1.2: `python3 scripts/omni_check.py <file> --version 1.2-flash` · MiniMax H3: `python3 scripts/h3_check.py <file> -s <5-15>` · Batch: `python3 scripts/continuity_check.py <shots.md>`
-   - Delivery bundle: `python3 scripts/compile_manifest.py <shots.md> --out-dir <dir>`
+   - Script & Series Gates: `python3 scripts/script_lint.py <ep.md> --mode microdrama` (AI-ism, unfilmable psychology, dialogue caps, villain bleaching) · `python3 scripts/world_state_check.py <world-state.json>` (knowledge boundary, BNDT prop paradox, 3-in-a-row twist anti-entropy)
+   - Prompt Gates (auto-run `scripts/craft_lint.py`): Seedance `diagnose_prompt.py --strict` · Omni 1.2 `omni_check.py --version 1.2-flash` · H3 `h3_check.py -s <5-15>` · Batch `continuity_check.py <shots.md>` · Bundle `python3 scripts/compile_manifest.py <shots.md> --out-dir <dir>`
    - Post-render QA: trim static holds (`≤2s`) with audio/ASR guardrails, repair localized artifacts via clean-frame overlay, extract high-res cut pairs via `python3 scripts/cut_audit_frames.py <video.mp4>`, and run an **independent multimodal review (Gemini Neon)** — never approve via low-res contact sheets.
 
 ## Boundaries & Downstream Execution Handoff

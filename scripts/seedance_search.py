@@ -18,11 +18,12 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 CORPUS = os.path.join(_HERE, 'seedance_corpus.jsonl.gz')
 REGISTRY = os.path.join(_HERE, '..', 'references', 'reference_registry.json')
 FTS_CACHE = os.path.join(_HERE, '.corpus_fts.sqlite')
-INDEX_VERSION = 5
+INDEX_VERSION = 6
 MAX_CLEAN = 6000
 TOKEN_RE = re.compile(r"[A-Za-z0-9_\-']+")
+CJK_SEQ_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff]{2,}")
 
-# 常见中文场景词 → 英文检索扩展（零依赖，解决中文查询返回空集问题）
+# 常见中文场景与短剧题材词 → 英文检索扩展（零依赖，兼容中英双语检索）
 ZH_HINTS = {
     '雨夜': 'rain night wet asphalt', '雨': 'rain wet', '便利店': 'convenience store neon',
     '办公室': 'office desk fluorescent', '会议室': 'meeting room office table',
@@ -34,11 +35,25 @@ ZH_HINTS = {
     '天台': 'rooftop city skyline', '海边': 'beach ocean shore', '雪': 'snow winter cold',
     '夜晚': 'night dark streetlight', '黄昏': 'dusk sunset golden hour', '清晨': 'dawn morning mist',
     '哭': 'crying tears close-up', '电话': 'phone call speaking', '跑步': 'running sprint',
+    '豪门': 'luxury mansion wealth banquet vertical', '退婚': 'engagement breakup humiliation reversal',
+    '打脸': 'face-slap reversal reveal vertical', '遗嘱': 'will inheritance estate thriller',
+    '复仇': 'revenge twist confrontation vertical', '悬疑': 'suspense thriller mystery shadows',
+    '离婚': 'divorce contract confrontation', '总裁': 'ceo boardroom suit confrontation',
+    '职场': 'workplace office boardroom betrayal', '古装': 'period costume wuxia palace',
+    '武侠': 'wuxia martial blade duel', '背叛': 'betrayal fake-ally twist',
+    '对峙': 'standoff confrontation two-shot', '法庭': 'courtroom legal hearing trust',
+    '晚宴': 'charity gala banquet champagne', '银发': 'elderly family dignity reversal',
+    '喜剧': 'comedy deadpan match-cut',
 }
 
 
 def tokenize(text: str) -> list[str]:
-    return [t.lower() for t in TOKEN_RE.findall(text) if len(t) > 1]
+    toks = [t.lower() for t in TOKEN_RE.findall(text) if len(t) > 1]
+    # Emit CJK bigrams so Chinese vertical microdrama queries match directly in FTS5 ascii/unicode tokens
+    for seq in CJK_SEQ_RE.findall(text):
+        for i in range(len(seq) - 1):
+            toks.append(f"zh_{seq[i:i+2].encode('utf-8').hex()}")
+    return toks
 
 
 def expand_query(query: str) -> str:
@@ -93,18 +108,7 @@ class BM25:
                 pass
         return self._build(stamp)
 
-    def _build(self, stamp: str) -> sqlite3.Connection:
-        tmp = self.cache_path + '.tmp'
-        target = tmp
-        try:
-            if os.path.exists(tmp):
-                os.unlink(tmp)
-            conn = sqlite3.connect(tmp)
-        except sqlite3.Error:
-            # 只读目录退回内存库，不崩溃
-            conn = sqlite3.connect(':memory:')
-            target = None
-
+    def _populate(self, conn: sqlite3.Connection, stamp: str) -> None:
         conn.executescript("""
             PRAGMA synchronous = OFF;
             PRAGMA journal_mode = OFF;
@@ -125,7 +129,7 @@ class BM25:
             );
         """)
         rows_docs, rows_fts = [], []
-        with gzip.open(self.corpus_path, 'rt', errors='replace') as f:
+        with gzip.open(self.corpus_path, 'rt', encoding='utf-8', errors='replace') as f:
             for idx, line in enumerate(f, 1):
                 if not line.strip():
                     continue
@@ -149,14 +153,36 @@ class BM25:
             conn.executemany('INSERT INTO docs_fts(rowid, tokens) VALUES (?,?)', rows_fts)
         conn.execute("INSERT INTO meta VALUES ('stamp', ?)", (stamp,))
         conn.commit()
-        if target:
+
+    def _cleanup_tmp(self, tmp: str) -> None:
+        try:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+        except OSError:
+            pass
+
+    def _build(self, stamp: str) -> sqlite3.Connection:
+        tmp = self.cache_path + '.tmp'
+        conn: sqlite3.Connection | None = None
+        try:
+            self._cleanup_tmp(tmp)
+            conn = sqlite3.connect(tmp)
+            self._populate(conn, stamp)
             conn.close()
-            try:
-                os.replace(tmp, self.cache_path)
-                return sqlite3.connect(self.cache_path)
-            except OSError:
-                return sqlite3.connect(tmp)
-        return conn
+            conn = None
+            os.replace(tmp, self.cache_path)
+            return sqlite3.connect(self.cache_path)
+        except (sqlite3.Error, OSError):
+            if conn is not None:
+                try:
+                    conn.close()
+                except sqlite3.Error:
+                    pass
+            self._cleanup_tmp(tmp)
+            # NFS / 只读目录 / 磁盘异常时无痛回退内存 SQLite，不留 .tmp 残骸
+            mem = sqlite3.connect(':memory:')
+            self._populate(mem, stamp)
+            return mem
 
     def search(self, query: str, topk: int = 5) -> list[dict]:
         toks = tokenize(expand_query(query))

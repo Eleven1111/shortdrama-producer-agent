@@ -68,3 +68,7 @@
    - 续写接错起点 → 换真实末帧观测态；动作重演/提前剧透 → 查节拍桶排除项；
    - 脸/服越续越糊 → `re-anchor` 回正典图；屏幕方向翻转 → 锁轴线三件套；
    - 跨镜变声/错读 → 切入 Voice Rung 1/2（不再盲目重抽视频）。
+5. **Google Flow（`ego-browser`）批量出首帧实测防坑三铁律**：
+   - CLI 子命令为 `ego-browser nodejs < script.mjs`（非 `run`），API 用 `taskSpace()` + `page.click()` + `page.keyboard.insertText()`（非 Playwright `locator`）；
+   - 清空与触发生成必须走真实指针点击 `button[aria-label="Clear prompt"]` 与 `button[aria-label="Start generation"]`（DOM 内裸 `.click()` 易被 React 吞掉）；
+   - 筛选新生成成图必须锁定 **`naturalWidth >= 1000 && naturalHeight >= 500`**，防止误抓 Flow 自带的 `528×528` 粉色加载动画。
