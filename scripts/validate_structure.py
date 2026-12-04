@@ -41,6 +41,7 @@ REQUIRED_PHRASES = {
         (r'scripts/world_state_check\.py', '五维世界状态账本与BNDT校验器'),
         (r'scripts/cut_audit_frames\.py', '两段式精准 Seek 切点审片工具'),
         (r'references/series-microdrama-protocol\.md', '连载微短剧全链路工业协议'),
+        (r'references/animation-and-emotional-short\.md', '情感成长与动画短片工艺卡'),
         (r'references/post-cut-and-qa\.md', '后期精剪与独立多模态审片协议'),
     ],
     'references/series-microdrama-protocol.md': [
@@ -49,6 +50,13 @@ REQUIRED_PHRASES = {
         (r'静音测试', 'Mute Test 静音视觉检验'),
         (r'早切 2 秒', 'Button 早切法则'),
         (r'50 分制', '50 分制放行闸门'),
+    ],
+    'references/animation-and-emotional-short.md': [
+        (r'Want / Need', 'Want/Need 内生双引擎'),
+        (r'痛苦测试', '情感熔炉痛苦测试'),
+        (r'单一核心公理', '单一超现实假设法则'),
+        (r'情绪物件三段态', '泪点锚定三段态'),
+        (r'Color Script', '色彩剧本潜台词'),
     ],
     'references/narrative-blueprints.md': [
         (r'Story & Subtext Gate', '纯叙事与潜台词前置门禁'),

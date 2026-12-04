@@ -22,9 +22,24 @@ HEADER_FROM = re.compile(r"\bfrom\s+shot\s+(\d+)\b", re.IGNORECASE)
 HEADER_START = re.compile(r"^#\s*start state\s*[:：]\s*(.*)$", re.IGNORECASE)
 HEADER_END = re.compile(r"^#\s*end state\s*[:：]\s*(.*)$", re.IGNORECASE)
 HEADER_CONTINUITY = re.compile(r"^#\s*(start|end) continuity\s*[:：]\s*(.*)$", re.IGNORECASE)
+HEADER_GLOSSARY = re.compile(r"^#\s*entity glossary\s*[:：]\s*(.*)$", re.IGNORECASE)
 TIME_JUMP = re.compile(r"^(?:衔接|transition)\s*[:：]\s*(?:时间跳跃|time jump|time cut)(?:$|\s)", re.IGNORECASE)
 ANCHOR = re.compile(r"<<<([^<>]+)>>>")
 VERSION_SUFFIX = re.compile(r"_v\d+$", re.IGNORECASE)
+# 高频跨镜英文道具/服装同义词组（仅当同一批次不同镜混用同组两个词时才触发告警）
+SYNONYM_GROUPS: tuple[tuple[str, ...], ...] = (
+    ("tomato sauce", "ketchup"),
+    ("smartphone", "cellphone", "mobile phone"),
+    ("flashlight", "torch"),
+    ("sweater", "jumper", "pullover"),
+    ("sneakers", "trainers"),
+    ("couch", "sofa"),
+    ("handbag", "purse"),
+    ("trench coat", "overcoat"),
+    ("eyeglasses", "spectacles"),
+    ("notebook", "journal"),
+    ("briefcase", "satchel"),
+)
 # 忽略的虚词（中英通用最小集；重叠判定用）
 STOP = set("的 了 在 是 和 与 a an the of to with and then as on in at from into "
            "camera shot scene continues now state 同 上镜 上一镜 本镜".split())
@@ -57,11 +72,49 @@ def parse_continuity(raw: str) -> dict[str, str]:
     return fields
 
 
-def parse_shots(text: str) -> list[dict]:
+def _contains_term(text: str, term: str) -> bool:
+    t = term.strip()
+    if not t:
+        return False
+    if re.search(r"[\u4e00-\u9fff]", t):
+        return t in text
+    return bool(re.search(r"(?<![A-Za-z0-9_])" + re.escape(t) + r"(?![A-Za-z0-9_])", text, re.IGNORECASE))
+
+
+def parse_glossary(raw: str) -> dict[str, list[str]]:
+    obj = json.loads(raw)
+    if not isinstance(obj, dict) or not obj:
+        raise ValueError("entity glossary 需要非空 JSON 对象（{正典名: [别名, ...]}）")
+    cleaned: dict[str, list[str]] = {}
+    for canon_name, aliases in obj.items():
+        if not isinstance(canon_name, str) or not canon_name.strip():
+            raise ValueError("entity glossary 正典名必须为非空字符串")
+        if isinstance(aliases, str):
+            aliases = [aliases]
+        if not isinstance(aliases, list) or not all(isinstance(a, str) and a.strip() for a in aliases):
+            raise ValueError(f"entity glossary `{canon_name}` 别名必须为非空字符串列表")
+        cleaned[canon_name.strip()] = [a.strip() for a in aliases]
+    return cleaned
+
+
+def parse_shots(text: str, extra_glossary: dict[str, list[str]] | None = None) -> list[dict]:
     shots: list[dict] = []
     cur: dict | None = None
+    glossary: dict[str, list[str]] = {}
+    glossary_errors: list[str] = []
+    if extra_glossary:
+        for k, v in extra_glossary.items():
+            glossary.setdefault(k, []).extend(v)
     for raw in text.splitlines():
         line = raw.strip()
+        if gmatch := HEADER_GLOSSARY.match(line):
+            try:
+                parsed = parse_glossary(gmatch.group(1))
+                for k, v in parsed.items():
+                    glossary.setdefault(k, []).extend(v)
+            except ValueError as exc:
+                glossary_errors.append(f"entity glossary 格式错误: {exc}")
+            continue
         m = HEADER_SHOT.match(line)
         if m:
             fields = [field.strip() for field in m.group(3).split("|")]
@@ -74,11 +127,17 @@ def parse_shots(text: str) -> list[dict]:
                 "text": {},
                 "continuity": {},
                 "anchors": set(),
+                "body_lines": [],
+                "glossary": glossary,
                 "errors": ["序列头包含多个 from shot 引用"] if len(refs) > 1 else [],
             }
+            if glossary_errors and not shots:
+                cur["errors"].extend(glossary_errors)
             shots.append(cur)
+            continue
         if cur is None:
             continue
+        cur["body_lines"].append(line)
         cur["anchors"].update(a.strip() for a in ANCHOR.findall(line))
         for field, pattern in (("start", HEADER_START), ("end", HEADER_END)):
             if state := pattern.match(line):
@@ -151,15 +210,51 @@ def check(shots: list[dict]) -> tuple[list[str], list[str]]:
                 kind = "大小写漂移" if base.lower() == first_base.lower() else "拼写/分隔符漂移"
                 warns.append(f"锚点{kind}: 镜 {first_n} 用 `{first_base}`，"
                              f"镜 {shot['n']} 用 `{base}`")
+
+    # 实体正典命名漂移检查（显式 entity glossary + 内置高频英文同义词跨镜混用）
+    glossary: dict[str, list[str]] = shots[0].get("glossary") or {}
+    for shot in shots:
+        body = "\n".join(shot.get("body_lines") or [])
+        if not body:
+            continue
+        for canon_name, aliases in glossary.items():
+            for alias in aliases:
+                if alias.lower() != canon_name.lower() and _contains_term(body, alias):
+                    warns.append(
+                        f"实体命名漂移: 镜 {shot['n']} 使用别名 `{alias}`，"
+                        f"请统一为正典名 `{canon_name}`"
+                    )
+
+    for group in SYNONYM_GROUPS:
+        seen: dict[str, int] = {}
+        for shot in shots:
+            body = "\n".join(shot.get("body_lines") or [])
+            if not body:
+                continue
+            for term in group:
+                if term not in seen and _contains_term(body, term):
+                    seen[term] = shot["n"]
+        if len(seen) >= 2:
+            ordered = sorted(seen.items(), key=lambda kv: kv[1])
+            first_term, first_n = ordered[0]
+            for other_term, other_n in ordered[1:]:
+                warns.append(
+                    f"跨镜实体同义词漂移: 镜 {first_n} 用 `{first_term}`，"
+                    f"镜 {other_n} 用 `{other_term}`（请统一正典英文名）"
+                )
     return errors, warns
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="短剧序列连续性链核对（交付前跑一遍）")
     ap.add_argument("file", help="含逐镜 prompt 的 md/txt 文件")
+    ap.add_argument("--glossary", help="可选：JSON 文件，格式 {正典名: [别名, ...]}")
     ap.add_argument("--json", action="store_true", help="机器可读输出")
     args = ap.parse_args()
+    extra_glossary = None
+    if args.glossary:
+        extra_glossary = parse_glossary(open(args.glossary, encoding="utf-8").read())
     text = open(args.file, encoding="utf-8", errors="replace").read()
-    shots = parse_shots(text)
+    shots = parse_shots(text, extra_glossary=extra_glossary)
     errors, warns = check(shots)
     if args.json:
         print(json.dumps({"shots": len(shots), "errors": errors,

@@ -20,6 +20,7 @@
   - 必含 `consistently across ALL panels (front full-body, back full-body, close-up face)`；
   - 逐项列出不改项（pose / framing / 未变服装），加 `COLOUR GRADE — match reference 1:1`。
 - **核心道具与高频场景母板（Asset SSOT）**：凡跨越 **`≥3` 镜**的关键道具（如包裹纸箱、核心药盒/注射笔）或高频室内墙面/窗台（如暖气片墙体、走廊门牌与电梯相对位置），**禁止各镜独立文生图抽首帧**；必须先定稿唯一母板图（`master_prop_*` / `master_loc_*`），再结合前镜实拍验证帧（`scripts/frame_handoff.py`）与母板 `--ref` 链式生成下镜首帧。
+- **情绪物件渐变态锁**：承担主题回收的情绪物件（如磨损的照片、渐暗的灯芯、褪色的贴纸）须按剧情阶段预先生成渐变态母板（`master_prop_<name>_v1/_v2/_v3`），每镜显式绑定当前阶段版本，严禁全片复用同一初态或结尾突现新物件。
 - **严禁跨版本混用旧底图**：项目升级或重拍（如 `v1/` → `v2/`）时，**绝对禁止**在新版本中直接复用旧版本的人脸/关键帧底图（会导致同一主角在单镜彻底换演员）；若需复用构图，必须用当前版本正典角色母板重绘新首帧。
 
 ### 1.2 用户自带素材绑定（正面枚举 `keep`，极少写 `not inherit`）
@@ -72,3 +73,7 @@
    - CLI 子命令为 `ego-browser nodejs < script.mjs`（非 `run`），API 用 `taskSpace()` + `page.click()` + `page.keyboard.insertText()`（非 Playwright `locator`）；
    - 清空与触发生成必须走真实指针点击 `button[aria-label="Clear prompt"]` 与 `button[aria-label="Start generation"]`（DOM 内裸 `.click()` 易被 React 吞掉）；
    - 筛选新生成成图必须锁定 **`naturalWidth >= 1000 && naturalHeight >= 500`**，防止误抓 Flow 自带的 `528×528` 粉色加载动画。
+6. **跨文件实体英文命名锁与防 O(n²) 浓缩上下文卡**：
+   - 同一角色或核心物件在跨镜/跨文件 prompt 中必须使用**唯一英文正典名**（例如统一 `tomato sauce` 禁混用 `ketchup`），避免视频模型拆裂为不同物体；可在分镜文件顶部声明 `# entity glossary: {"tomato sauce": ["ketchup"]}`，由 `scripts/continuity_check.py` 自动扫命名漂移；
+   - 长片分镜按单元产出时，向本单元仅传递**浓缩上下文卡**（风格/空间朝向/角色态/物件渐变态/上一单元终态基准），**禁止反复通读膨胀中的整份分镜全文**（防 O(n²) 上下文膨胀与超时）。
+7. **工具可执行风险标记**：质检发现的生成或后期风险，直接以 `[GENERATE: ...]` / `[POST-EDIT REDLINE: ...]` 标在对应镜号或后期清单上，不回头破坏已定稿剧情。

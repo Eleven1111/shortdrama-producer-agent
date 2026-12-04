@@ -212,3 +212,41 @@ def test_seedance_search_zh_microdrama_and_nfs_malformed_fallback(tmp_path: path
     assert not tmp_file.exists(), "stale .tmp file must be cleaned up on NFS error"
     assert len(bm2.search("豪门 退婚 打脸", 2)) >= 1
 
+
+def test_continuity_check_entity_naming_drift():
+    import continuity_check
+
+    # 1. Explicit glossary alias drift + built-in cross-shot synonym pair drift
+    drifted = """# entity glossary: {"brass key": ["gold key"]}
+# shot 1 / 2 | 场 1 | 衔接: 延续
+# start state: A small fridge sprite holds a jar of tomato sauce and a brass key.
+# end state: The sprite drops the brass key beside the tomato sauce.
+Close-up of the brass key and tomato sauce jar on the cold shelf.
+
+# shot 2 / 2 | 场 1 | 衔接: 延续 from shot 1
+# start state: The brass key rests beside the ketchup jar on the shelf.
+# end state: The sprite picks up the gold key.
+Macro shot of the gold key gleaming next to the ketchup bottle.
+"""
+    errs, warns = continuity_check.check(continuity_check.parse_shots(drifted))
+    assert errs == []
+    assert any("实体命名漂移" in w and "gold key" in w and "brass key" in w for w in warns)
+    assert any("跨镜实体同义词漂移" in w and "tomato sauce" in w and "ketchup" in w for w in warns)
+
+    # 2. Clean control: consistent canonical naming produces zero drift warnings
+    clean = """# entity glossary: {"brass key": ["gold key"]}
+# shot 1 / 2 | 场 1 | 衔接: 延续
+# start state: Sprite holds a jar of tomato sauce and a brass key.
+# end state: Sprite places the brass key beside the tomato sauce.
+Close-up of the brass key and tomato sauce jar.
+
+# shot 2 / 2 | 场 1 | 衔接: 延续 from shot 1
+# start state: The brass key rests beside the tomato sauce jar.
+# end state: Sprite picks up the brass key.
+Macro shot of the brass key gleaming next to the tomato sauce jar.
+"""
+    errs2, warns2 = continuity_check.check(continuity_check.parse_shots(clean))
+    assert errs2 == []
+    assert warns2 == []
+
+
