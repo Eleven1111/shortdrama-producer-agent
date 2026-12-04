@@ -31,8 +31,8 @@ Omni 继承了 Gemini 世界模型与推理能力：**不要写万字堆料长�
 7. **带水印参考图重绘**：先本地裁剪去角标，传 `image/jpeg` 且指定输出 `image/jpeg`；重绘词禁写 `"remove watermarks"` / `"erase text"`（易触发安全拦截），改用正向背景补全重绘。
 8. **Google Flow 网页端运行 Omni 1.2 实操防雷表（2026-12 实测）**：
    - **防黑边**：竖屏 `9:16` 严禁写 `cinematic / 35mm / film grain / anamorphic`（极易触发黑边），首句固定 `Full-frame 9:16 vertical grounded live-action ..., edge to edge, no bars, no border`；
-   - **安全词与隐性风控转译**：禁用人物年龄数字、`girl / 少女`、`throat / trap`、`passionate kiss ... bed`，**且负面词中亦严禁写 `no blood / no gore`（风控分类器对词元本身拦截，无论是否带 `no`）**；武侠制敌改写 `blades locked at chest-to-chin height`，亲密戏改写 `translucent crimson curtain silhouettes + rack focus to burning candles`；
-   - **2 单元金丝雀 1fps 目检**：正式批量出片前，先跑 2 单元抽 1fps 联图，核验 ① 手持道具未消失 ② 零仙侠花瓣/刀光 VFX ③ 无游戏背后追尾跑图卡顿 ④ 无黑边且 A/V 同步。
+   - **安全词与隐性风控/超时转译**：禁用人物年龄数字、`girl / 少女`、`throat / trap`、`passionate kiss ... bed`，**且负面词中亦严禁写 `no blood / no gore`（风控分类器对词元本身拦截，无论是否带 `no`）**；武侠制敌改写 `blades locked at chest-to-chin height`，亲密戏改写 `translucent crimson curtain silhouettes + rack focus to burning candles`；遇到高烈度情绪词/血色词诱发 Flow 隐性超时时，立即软化（如 `piercing crimson` → `stark red glow`、`devastating` → `heavy / stunned`、`suffocating` → `tense / hushed`）；
+   - **首帧绑定 1fps 必检红线与 2 单元金丝雀**：在 Flow `Frames` 模式下批量上传/选图后，出片首步必须抽 1fps 联图核对 **`t=0.0s` 首帧与目标 `kf_NN.jpg` 完全一致**（防选择器折叠外静默绑错图），同步核验 ① 手持道具未消失 ② 零仙侠花瓣/刀光 VFX ③ 无游戏背后追尾跑图卡顿 ④ 无黑边且 A/V 同步。
 
 ---
 

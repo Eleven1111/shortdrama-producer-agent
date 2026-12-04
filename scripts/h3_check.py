@@ -38,7 +38,10 @@ import craft_lint  # noqa: E402
 SPLIT = re.compile(r"^(?:#\s*shot\b.*|={3,}\s*SHOT\b.*|-{3,})\s*$", re.I | re.M)
 
 NUMERIC_OPTICS = [
-    (re.compile(r"\b\d+(?:\.\d+)?\s?mm\b", re.I), "焦距数值（mm）"),
+    (
+        re.compile(r"\b\d+(?:\.\d+)?\s?mm\b(?!\s+(?:cel[- ]?)?(?:film|celluloid|stock|print|imax)\b)", re.I),
+        "焦距数值（mm）",
+    ),
     (re.compile(r"\d+(?:\.\d+)?\s?°"), "角度数值（°）"),
     (re.compile(r"\bf/\d(?:\.\d+)?\b", re.I), "光圈数值（f/N）"),
 ]

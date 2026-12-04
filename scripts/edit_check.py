@@ -17,6 +17,9 @@
   5. 戏剧动力学与集尾截断检查（可选 `# drama:` 元数据）：
      - 拦截连续 ≥2 镜无 `power_shift` / `info_gap` / `ticking_clock` / `scene_meat` 推进（`WARNING: Pacing Flatline`）；
      - 集尾（`--episode-end` 或声明 `episode_end: true`）校验未完成态悬念截断，拦截“总结升华/情绪落定”软结尾。
+  6. 运镜多样性门禁（Camera Grammar Diversity Gate）：
+     - 自动识别或读取 `# edit: camera:`（`static` / `push` / `pull` / `rack_focus` / `pan_track` / `multi_cut`）；
+     - 拦截连续 ≥2 镜同向直推（`push`）或全片直推占比 `>25%`（≥5 镜时 `>20%`），倒逼交替编排固定机位表演、镜内 2–3 拍切镜、移焦与拉远孤立。
 
 用法：
   python3 scripts/edit_check.py <shots.md> [--episode-end] [--strict] [--json]
@@ -75,6 +78,40 @@ INCOMPLETE_CUE_RE = re.compile(
     r"(?:未完成|半句话|推门瞬间|戛然而止|骤停|黑屏断切|🎣|Button|cliffhanger|unanswered|mid-sentence|freezes?\s+before)",
     re.I,
 )
+
+CAMERA_MOVE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("multi_cut", re.compile(r"\b(?:2|3)\s+purposeful\s+film\s+cuts\b|\bCut\s+2\b|\[Shot\s+2\]|镜内切镜|双拍切镜|切至反打", re.I)),
+    ("rack_focus", re.compile(r"\b(?:rack[- ]?focus|focus\s+pull|focus\s+shifts?)\b|移焦|焦平面切至", re.I)),
+    ("pull", re.compile(r"\b(?:pull[- ]?out|pull[- ]?back|dolly[- ]?out|zoom[- ]?out|pulls?\s+(?:slowly\s+)?back)\b|缓拉|拉远", re.I)),
+    ("pan_track", re.compile(r"\b(?:slow\s+pan|whip\s+pan|lateral\s+track|tracking\s+shot|panning)\b|横移|摇镜|跟拍", re.I)),
+    ("push", re.compile(r"\b(?:push[- ]?in|dolly[- ]?in|zoom[- ]?in|pushes?\s+(?:slowly\s+)?in|creep(?:s|ing)?\s+in)\b|慢推|缓推|直推|推镜头", re.I)),
+    ("static", re.compile(r"\b(?:locked[- ]?off|locked\s+static|static\s+(?:frame|shot|camera)|completely\s+static|tripod)\b|固定机位|完全固定|静机位", re.I)),
+)
+
+VALID_CAMERA_MOVES = {"static", "push", "pull", "rack_focus", "pan_track", "multi_cut"}
+
+
+def _norm_camera_move(raw: str | None) -> str | None:
+    if not raw:
+        return None
+    s = raw.strip().lower().replace("-", "_").replace(" ", "_")
+    aliases = {
+        "static": "static", "locked": "static", "固定": "static", "静机位": "static",
+        "push": "push", "push_in": "push", "dolly_in": "push", "推镜": "push", "慢推": "push",
+        "pull": "pull", "pull_out": "pull", "pull_back": "pull", "拉远": "pull",
+        "rack_focus": "rack_focus", "focus_pull": "rack_focus", "移焦": "rack_focus",
+        "pan": "pan_track", "track": "pan_track", "pan_track": "pan_track", "横移": "pan_track", "摇镜": "pan_track",
+        "multi_cut": "multi_cut", "2_cut": "multi_cut", "3_cut": "multi_cut", "切镜": "multi_cut",
+    }
+    val = aliases.get(s, s)
+    return val if val in VALID_CAMERA_MOVES else None
+
+
+def _infer_camera_move_from_body(body: str) -> str | None:
+    for move, pat in CAMERA_MOVE_PATTERNS:
+        if pat.search(body):
+            return move
+    return None
 
 
 def _norm_cut_type(raw: str | None) -> str:
@@ -221,6 +258,7 @@ def parse_editorial_shots(text: str) -> list[dict]:
                 "scale", "facing", "motion_dir", "cut_type", "cut", "trim_hint", "trim",
                 "trim_in", "trim_out", "subject", "impact_beat", "overlap_frames",
                 "audio_pre_lap", "audio_post_lap", "speed", "axis_reset", "turnaround",
+                "camera", "camera_move",
             ):
                 if k in inline_meta:
                     cur["edit"][k] = inline_meta[k]
@@ -287,6 +325,12 @@ def parse_editorial_shots(text: str) -> list[dict]:
             s["parse_errors"].append(terr)
         s["trim_in"] = ti
         s["trim_out"] = to
+
+        raw_cam = s["edit"].get("camera") or s["edit"].get("camera_move")
+        cam = _norm_camera_move(str(raw_cam)) if raw_cam is not None else None
+        if raw_cam is not None and cam is None:
+            s["parse_errors"].append(f"未知运镜 camera=`{raw_cam}`（允许 static/push/pull/rack_focus/pan_track/multi_cut）")
+        s["camera_move"] = cam or _infer_camera_move_from_body(body)
 
     return shots
 
@@ -430,6 +474,27 @@ def check_editorial(shots: list[dict], *, episode_end: bool = False) -> dict:
                 f"镜 {last_shot['n']}: 集尾缺少未完成态/早切标记（如 `incomplete_action: true` / 推门瞬间 / 半句话 / 黑屏断切）"
             )
 
+    # 6. Camera Grammar Diversity Gate (anti-monotonous slow push-in)
+    cam_moves = [s.get("camera_move") for s in shots]
+    push_count = sum(1 for m in cam_moves if m == "push")
+    push_ratio = round(push_count / len(shots), 3) if shots else 0.0
+    for prev_s, cur_s in zip(shots, shots[1:]):
+        if (
+            not cur_s["time_jump"]
+            and prev_s.get("camera_move") == "push"
+            and cur_s.get("camera_move") == "push"
+        ):
+            warnings.append(
+                f"镜 {prev_s['n']} → {cur_s['n']}: 连续 2 镜同向推镜（push-in），易显机械单调"
+                " —— 交替编排固定机位表演（static）、镜内 2–3 拍切镜（multi_cut）、移焦（rack_focus）或拉远孤立（pull）"
+            )
+    ratio_cap = 0.20 if len(shots) >= 5 else 0.25
+    if len(shots) >= 4 and push_count >= 2 and push_ratio > ratio_cap:
+        warnings.append(
+            f"全片推镜占比过高（{push_count}/{len(shots)} = {push_ratio:.0%} > {ratio_cap:.0%}）"
+            " —— 严禁将 slow push in 当默认运镜，建议改用固定机位靠表演/光影推进与镜内有动机切镜"
+        )
+
     return {
         "errors": errors,
         "warnings": warnings,
@@ -441,6 +506,8 @@ def check_editorial(shots: list[dict], *, episode_end: bool = False) -> dict:
             "has_drama_meta": has_drama_meta,
             "impact_beats": sum(1 for s in shots if s["impact_beat"] or s["cut_type"] == "action_overlap"),
             "jl_cuts": sum(1 for s in shots if s["cut_type"] in {"j_cut", "l_cut"}),
+            "camera_moves": sorted({m for m in cam_moves if m}),
+            "push_ratio": push_ratio,
         },
     }
 

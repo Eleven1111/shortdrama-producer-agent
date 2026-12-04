@@ -8,9 +8,10 @@
   3. prompts/shot_NN.txt     — 剥离序列注释头的干净逐镜 prompt
   4. h3_shots.json           — 下游 MiniMax H3 批量渲染清单（h3_render.py --batch）
   5. omni_jobs.json          — 下游 Gemini Omni 1.2 Flash 批量清单（默认 360p 预览档）
-  6. rough_cut.edl           — CMX 3600 标准剪辑决策表（含裁切入出点、动作重叠、J/L-Cut 与变速备注）
-  7. rough_cut.fcpxml        — Final Cut Pro XML v1.10 时间线（可直接导入剪映专业版/DaVinci/PR）
-  8. production_manifest.json — 项目级机器可读总清单（含 editorial_timeline / sound_bed / lighting_bible）
+  6. flow_manifest.json      — 下游 Google Flow（Omni 1.2 Flash Frames / ego-browser）批量渲染清单
+  7. rough_cut.edl           — CMX 3600 标准剪辑决策表（含裁切入出点、动作重叠、J/L-Cut 与变速备注）
+  8. rough_cut.fcpxml        — Final Cut Pro XML v1.10 时间线（可直接导入剪映专业版/DaVinci/PR）
+  9. production_manifest.json — 项目级机器可读总清单（含 editorial_timeline / sound_bed / lighting_bible）
 
 用法：
   python3 scripts/compile_manifest.py <shots.md> --out-dir <dir>
@@ -33,6 +34,10 @@ DUR_RE = re.compile(r"\bduration\s*[:：]\s*(\d+(?:\.\d+)?)", re.IGNORECASE)
 RATIO_RE = re.compile(r"\b(16:9|9:16|21:9|1:1|4:3|3:4)\b")
 ANCHOR_RE = re.compile(r"<<<([^<>]+)>>>")
 TRIM_RANGE_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*[-–~]\s*(\d+(?:\.\d+)?)\s*s?\s*$")
+SILENCE_REDLINE_RE = re.compile(
+    r"\[POST-EDIT\s+REDLINE[^\]]*(?:ZERO\s+BGM|NO\s+BGM|禁垫乐|静音|死寂)[^\]]*\]",
+    re.IGNORECASE,
+)
 
 
 def _parse_kv_or_json(raw: str) -> dict:
@@ -122,7 +127,8 @@ def parse_blocks(text: str) -> list[dict]:
                         "scale", "facing", "motion_dir", "cut_type", "cut",
                         "trim_hint", "trim", "trim_in", "trim_out", "subject",
                         "impact_beat", "overlap_frames", "audio_pre_lap",
-                        "audio_post_lap", "speed",
+                        "audio_post_lap", "speed", "camera", "camera_move",
+                        "start_frame", "silence_bed", "interstitial_before", "interstitial",
                     }
                 },
                 "drama": {},
@@ -186,11 +192,20 @@ def parse_blocks(text: str) -> list[dict]:
             speed = 1.0
         eff_dur = round((to - ti) / speed, 3)
 
+        silence_bed = bool(edit.get("silence_bed")) or bool(
+            SILENCE_REDLINE_RE.search(body) or any(SILENCE_REDLINE_RE.search(m) for m in b["meta_lines"])
+        )
+        interstitial_before = edit.get("interstitial_before") or edit.get("interstitial")
+        start_frame = str(edit.get("start_frame")) if edit.get("start_frame") else f"keyframes/kf_{b['n']:02d}.jpg"
+
         editorial = {
             "scale": str(edit.get("scale")).upper() if edit.get("scale") else None,
             "facing": str(edit.get("facing")).upper() if edit.get("facing") else None,
             "motion_dir": str(edit.get("motion_dir")) if edit.get("motion_dir") else None,
             "subject": str(edit.get("subject")) if edit.get("subject") else None,
+            "camera_move": str(edit.get("camera") or edit.get("camera_move")).lower()
+            if (edit.get("camera") or edit.get("camera_move"))
+            else None,
             "cut_type": str(edit.get("cut_type") or edit.get("cut") or "hard_cut").lower(),
             "trim_in": round(ti, 3),
             "trim_out": round(to, 3),
@@ -200,6 +215,8 @@ def parse_blocks(text: str) -> list[dict]:
             "impact_beat": bool(edit.get("impact_beat")),
             "audio_pre_lap_s": round(float(edit.get("audio_pre_lap") or 0.0), 3),
             "audio_post_lap_s": round(float(edit.get("audio_post_lap") or 0.0), 3),
+            "silence_bed": silence_bed,
+            "interstitial_before": str(interstitial_before) if interstitial_before else None,
         }
 
         parsed.append({
@@ -214,6 +231,7 @@ def parse_blocks(text: str) -> list[dict]:
             "raw_duration": raw_dur,
             "aspect_ratio": ratio,
             "anchors": anchors,
+            "start_frame": start_frame,
             "editorial": editorial,
             "drama": b["drama"],
         })
@@ -469,6 +487,7 @@ def compile_bundle(
 
     h3_shots = []
     omni_jobs = []
+    flow_jobs = []
     all_txt_chunks = []
 
     for s in shots:
@@ -498,6 +517,19 @@ def compile_bundle(
             "output": f"videos/{s['id']}.mp4",
         })
 
+        flow_jobs.append({
+            "id": s["id"],
+            "model": "omni-1.2-flash",
+            "mode": "frames",
+            "start_frame": s["start_frame"],
+            "duration": omni_dur,
+            "aspect_ratio": omni_ratio,
+            "resolution": "720p" if omni_resolution == "360p" else omni_resolution,
+            "prompt_file": f"prompts/{s['id']}.txt",
+            "prompt": s["body"],
+            "output": f"videos/{s['id']}.mp4",
+        })
+
     (out_dir / "index.html").write_text(build_html(title, shots), encoding="utf-8")
     (out_dir / "all_prompts.txt").write_text("\n".join(all_txt_chunks), encoding="utf-8")
     (out_dir / "h3_shots.json").write_text(
@@ -505,6 +537,9 @@ def compile_bundle(
     )
     (out_dir / "omni_jobs.json").write_text(
         json.dumps(omni_jobs, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+    (out_dir / "flow_manifest.json").write_text(
+        json.dumps(flow_jobs, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
     (out_dir / "rough_cut.edl").write_text(
         build_edl(title, shots, fps=fps), encoding="utf-8"
@@ -532,6 +567,7 @@ def compile_bundle(
             "text": "all_prompts.txt",
             "h3_batch": "h3_shots.json",
             "omni_batch": "omni_jobs.json",
+            "flow_batch": "flow_manifest.json",
             "edl": "rough_cut.edl",
             "fcpxml": "rough_cut.fcpxml",
         },
@@ -585,7 +621,7 @@ def main() -> int:
             f"Compiled {manifest['shot_count']} shot(s) "
             f"(raw {manifest['total_duration_s']}s / cut {manifest['effective_duration_s']}s) -> {args.out_dir}"
         )
-        print(f"  HTML: {args.out_dir}/index.html | H3: h3_shots.json | Omni: omni_jobs.json")
+        print(f"  HTML: {args.out_dir}/index.html | H3: h3_shots.json | Omni: omni_jobs.json | Flow: flow_manifest.json")
         print(f"  NLE:  {args.out_dir}/rough_cut.edl | {args.out_dir}/rough_cut.fcpxml")
     return 0
 

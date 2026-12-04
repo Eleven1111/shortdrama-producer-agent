@@ -8,7 +8,8 @@
   2. 动作重叠剪辑（`overlap_frames`）：对强冲击双机位按帧回溯微偏移；
   3. 变速控制（`speed`）：支持高潮升格/降格（`setpts` + `atempo` 链）；
   4. J-Cut / L-Cut 声画错位（`audio_pre_lap_s` / `audio_post_lap_s`）：用连续听觉流跨镜桥接，掩盖 AI 跨镜画风微漂移；
-  5. 全局环境底噪铺底（`--sound-bed`）：循环并压低至 `--bed-db`（默认 -22dB）全程不中断粘合。
+  5. 全局环境底噪铺底（`--sound-bed`）：循环并压低至 `--bed-db`（默认 -22dB）全程不中断粘合；
+  6. 静音红线与母带限幅（`editorial.silence_bed` / `--normalize-loudness` / `--qa-sheet`）：自动在 `[POST-EDIT REDLINE]` 静音段将底噪/配乐压至 0.0，支持 `-2.0 dB` 峰值限幅与 9 帧（3×3）QA 抽检拼图导出。
 
 用法：
   python3 scripts/rough_cut.py dist/demo/production_manifest.json --out dist/demo/rough_cut.mp4 --dry-run
@@ -133,10 +134,17 @@ def build_assembly_plan(
             "overlap_frames": overlap_frames,
             "audio_pre_lap_s": pre_lap,
             "audio_post_lap_s": post_lap,
+            "silence_bed": bool(ed.get("silence_bed")),
+            "interstitial_before": ed.get("interstitial_before"),
         })
         v_cursor += v_dur
 
     total_duration = round(v_cursor, 4)
+    silence_windows = [
+        [c["v_timeline_start"], round(c["v_timeline_start"] + c["v_duration"], 4)]
+        for c in entries
+        if c["silence_bed"]
+    ]
     resolved_bed = sound_bed_path
     if resolved_bed is None and isinstance(manifest.get("sound_bed"), dict):
         bed_rel = manifest["sound_bed"].get("file")
@@ -154,6 +162,7 @@ def build_assembly_plan(
         "total_duration_s": total_duration,
         "sound_bed": str(resolved_bed) if resolved_bed else None,
         "sound_bed_db": bed_gain_db,
+        "silence_windows": silence_windows,
         "clips": entries,
     }
 
@@ -163,6 +172,7 @@ def build_ffmpeg_command(
     out_path: pathlib.Path,
     clip_has_audio: list[bool],
     ffmpeg_bin: str = "ffmpeg",
+    normalize_loudness: bool = False,
 ) -> list[str]:
     cmd = [ffmpeg_bin, "-y", "-hide_banner", "-loglevel", "error"]
     clips = plan["clips"]
@@ -207,26 +217,32 @@ def build_ffmpeg_command(
     # Concatenate normalized video streams
     filters.append(f"{''.join(v_labels)}concat=n={len(clips)}:v=1:a=0[vout]")
 
-    # Optional global continuous room-tone sound bed
+    # Optional global continuous room-tone sound bed (with automatic silence_bed redline cutouts)
     if bed_input_idx is not None:
         bed_db = plan["sound_bed_db"]
-        filters.append(
+        bed_chain = (
             f"[{bed_input_idx}:a]atrim=start=0:end={total_dur},asetpts=PTS-STARTPTS,"
             f"aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,"
-            f"volume={bed_db}dB[abed]"
+            f"volume={bed_db}dB"
         )
+        sil_wins = plan.get("silence_windows") or []
+        if sil_wins:
+            sil_expr = "+".join(f"between(t,{w0:.3f},{w1:.3f})" for w0, w1 in sil_wins)
+            bed_chain += f",volume='if(gt({sil_expr},0),0.0,1.0)':eval=frame"
+        filters.append(f"{bed_chain}[abed]")
         a_labels.append("[abed]")
 
+    post_audio = ",alimiter=limit=-2.0dB:level=false" if normalize_loudness else ""
     if not a_labels:
         filters.append(
             f"anullsrc=r=48000:cl=stereo,atrim=0:{total_dur}[aout]"
         )
     elif len(a_labels) == 1:
-        filters.append(f"{a_labels[0]}apad=whole_dur={total_dur},atrim=0:{total_dur}[aout]")
+        filters.append(f"{a_labels[0]}apad=whole_dur={total_dur},atrim=0:{total_dur}{post_audio}[aout]")
     else:
         filters.append(
             f"{''.join(a_labels)}amix=inputs={len(a_labels)}:duration=longest:normalize=0,"
-            f"apad=whole_dur={total_dur},atrim=0:{total_dur}[aout]"
+            f"apad=whole_dur={total_dur},atrim=0:{total_dur}{post_audio}[aout]"
         )
 
     cmd += [
@@ -241,6 +257,22 @@ def build_ffmpeg_command(
     return cmd
 
 
+def _render_qa_sheet(video_path: pathlib.Path, qa_out: pathlib.Path, duration_s: float, ffmpeg_bin: str = "ffmpeg") -> None:
+    """Zero-dep 3x3 (9-frame) QA contact sheet via pure ffmpeg tile filter."""
+    qa_out.parent.mkdir(parents=True, exist_ok=True)
+    fps_val = 9.0 / max(duration_s, 1.0)
+    cmd = [
+        ffmpeg_bin, "-y", "-hide_banner", "-loglevel", "error",
+        "-i", str(video_path),
+        "-vf", f"fps={fps_val:.5f},scale=640:-1,tile=3x3",
+        "-frames:v", "1",
+        str(qa_out),
+    ]
+    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    if proc.returncode != 0:
+        raise RuntimeError(f"QA 拼图导出失败: {proc.stderr.strip()}")
+
+
 def assemble_rough_cut(
     manifest_path: pathlib.Path,
     out_path: pathlib.Path,
@@ -251,6 +283,8 @@ def assemble_rough_cut(
     fps: int | None = None,
     width: int | None = None,
     height: int | None = None,
+    normalize_loudness: bool = False,
+    qa_sheet_path: pathlib.Path | None = None,
     dry_run: bool = False,
 ) -> dict:
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -266,7 +300,9 @@ def assemble_rough_cut(
     )
 
     if dry_run:
-        cmd = build_ffmpeg_command(plan, out_path, [True] * len(plan["clips"]))
+        cmd = build_ffmpeg_command(
+            plan, out_path, [True] * len(plan["clips"]), normalize_loudness=normalize_loudness
+        )
         return {"status": "dry_run", "out": str(out_path), "plan": plan, "ffmpeg_cmd": cmd}
 
     ffmpeg_bin = require_tool("ffmpeg")
@@ -290,18 +326,24 @@ def assemble_rough_cut(
         raise FileNotFoundError(f"缺少全局声景文件: {plan['sound_bed']}")
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    cmd = build_ffmpeg_command(plan, out_path, clip_has_audio, ffmpeg_bin=ffmpeg_bin)
+    cmd = build_ffmpeg_command(
+        plan, out_path, clip_has_audio, ffmpeg_bin=ffmpeg_bin, normalize_loudness=normalize_loudness
+    )
     proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
     if proc.returncode != 0 or not out_path.is_file():
         raise RuntimeError(f"ffmpeg 粗剪拼片失败: {proc.stderr.strip()}")
 
     out_probe = _probe_stream_info(out_path)
-    return {
+    result = {
         "status": "ok",
         "out": str(out_path),
         "plan": plan,
         "output_probe": out_probe,
     }
+    if qa_sheet_path:
+        _render_qa_sheet(out_path, qa_sheet_path, out_probe["duration_s"], ffmpeg_bin=ffmpeg_bin)
+        result["qa_sheet"] = str(qa_sheet_path)
+    return result
 
 
 def main() -> int:
@@ -314,6 +356,8 @@ def main() -> int:
     ap.add_argument("--fps", type=int, default=None, help="覆盖输出帧率（默认读 manifest）")
     ap.add_argument("--width", type=int, default=None, help="覆盖输出宽度")
     ap.add_argument("--height", type=int, default=None, help="覆盖输出高度")
+    ap.add_argument("--normalize-loudness", action="store_true", help="启用 -2.0 dB 峰值限幅（alimiter）防爆音削波")
+    ap.add_argument("--qa-sheet", help="可选：导出 3×3（9 帧）QA 抽检拼图路径（如 qa/rough_cut_qa.jpg）")
     ap.add_argument("--dry-run", action="store_true", help="仅生成剪辑时间线与 ffmpeg 命令计划，不执行渲染")
     ap.add_argument("--json", action="store_true", help="机器可读 JSON 输出")
     args = ap.parse_args()
@@ -328,6 +372,8 @@ def main() -> int:
             fps=args.fps,
             width=args.width,
             height=args.height,
+            normalize_loudness=args.normalize_loudness,
+            qa_sheet_path=pathlib.Path(args.qa_sheet) if args.qa_sheet else None,
             dry_run=args.dry_run,
         )
     except Exception as exc:

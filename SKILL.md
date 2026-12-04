@@ -1,18 +1,18 @@
 ---
 name: shortdrama-producer
-description: "AI 短剧与视频制片编译器（v4.4.0）：纯叙事盲读、60–100 集微短剧工业协议、港式戏剧动力学与动作情绪剪辑图谱（edit_check/EDL/FCPXML/rough_cut 粗剪装配）、3–6s 短镜优先与 Asset SSOT 母板锁（默认只出文本不自动付费渲染）。"
+description: "AI 短剧与视频制片编译器（v4.5.0）：纯叙事盲读、60–100 集微短剧工业协议、港式戏剧动力学与动作情绪剪辑图谱（edit_check/EDL/FCPXML/rough_cut 粗剪装配）、3–6s 短镜优先与 Asset SSOT 母板锁（默认只出文本不自动付费渲染）。"
 license: MIT
 user-invocable: true
 tags: [seedance, gemini-omni, minimax-h3, video-prompt, short-drama, workflow, compiler, cross-model, voice-lock]
 metadata:
-  version: "4.4.0"
+  version: "4.5.0"
   copyright: "Copyright (c) 2026 Eleven1111"
   author:
     name: "Eleven1111"
     github: "https://github.com/Eleven1111"
 ---
 
-# shortdrama-producer (v4.4.0)
+# shortdrama-producer (v4.5.0)
 
 > 由 `scripts/build_entrypoints.py` 单源生成。**按需加载原则**：每次任务只读取命中的 **1 份体裁/工艺卡 + 1 份目标模型方言卡**，禁止全量通读 `references/`。
 
@@ -29,7 +29,7 @@ Use proactively for Seedance 2.5 / Gemini Omni 1.2 / MiniMax H3 / Kling / Veo / 
 2. **Step 1 — Pure Narrative Gate FIRST, Then Genre Card & Dialect** (check char budget BEFORE writing):
    - **Step 1A Story & Subtext Gate** (`references/narrative-blueprints.md` §0.5): For drama/action, write a **zero-camera-jargon narrative prose piece** (hidden motivation/subtext, emotional turning beats, physical trigger causality, pivotal dialogue visual proof) and pass a zero-context blind read BEFORE touching shotlists.
    - **Commercial Series / Vertical Microdrama (60–100 eps)** (`references/series-microdrama-protocol.md`, load ONLY for multi-episode series): Run DSR 5-stage decoupled pipeline — Logline stress test & Series Bible (4-tier villain ladder + Character Voice Bible) → 5-batch season arc + BNDT backward prop tree + 🔥/💰 matrix → 4-beat 90s skeleton (Mute Test + Early-Cut 2s Button) + Script-Doctor pass (anti-AI-ism, anti-villain-bleaching) → Live-Action 14-field / AI Dual-Track shotlist → 50-point gate + `world-state.json` update.
-   - **Emotional Short / Animation (3–10 min)** (`references/animation-and-emotional-short.md`, load ONLY for animation/growth shorts): Emotional premise + Want/Need pain test + single What-If axiom + causal 8-beat + 3-state emotional object payoff + non-human prop performance & Color Script (strictly isolated from commercial microdrama rules).
+   - **Animation & Emotional / Thriller Short (1–10 min)** (`references/animation-and-emotional-short.md`, load ONLY for animation/growth shorts): Universal animation base (Color Script, 3-state prop, material physics, 2D camera diversity `≤20%` push-in, pre-climax silence, `≥2s` resonance) + Pixar growth route (Want/Need, pain test, What-If) OR Satoshi Kon thriller route (causal ring chain, graphic match-cut, zero corner badges).
    - **HK Dramaturgy & Kinetic Editing (on-demand)** (`references/craft_hk_dramaturgy.md`, `references/craft_hk_kinetic_editing.md`, `UNVERIFIED` pending sequence A/B): Dramatic Ledger (`scene_meat`/`power_shift`/`info_gap`/`ticking_clock`), claustrophobic 9:16 spatial subtext & prop-action translation, `signature_prop_habit`/`dignity_trigger`/`colloquial_cadence`, TVB cliffhanger cut; Action Overlap (`impact_beat` double-take), Dynamic ASL waveform, J/L-Cut audio bridge, Trim Handles (`≥0.3s`), continuous `sound_bed` & `lighting_bible`.
    - **Cinematography & AI-Motion Physics** (`references/cinematography-and-blocking.md`): **Beat-driven duration** — default **`3–6s`** for single-action/reaction/insert/transition shots (`5–6s` on H3); reserve **`8–12s` Unified Dramatic Units (2–3 motivated cuts)** ONLY for continuous multi-beat dialogue/blocking. **Elide transit** (no rear-chase running); **floor-object perspective** (high-angle/full-body + `no counter/pedestal`); **9:16 Y/Z-axis + OLED safe zone (`660×960 px`)**; **restrained micro-acting** (90% stillness anchor); realistic wuxia anti-slop.
    - **Target Engine Dialect** (read ONLY the one needed):
