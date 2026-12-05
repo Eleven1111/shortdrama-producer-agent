@@ -1,18 +1,18 @@
 ---
 name: shortdrama-producer
-description: "AI 短剧与视频制片编译器（v4.5.0）：纯叙事盲读、60–100 集微短剧工业协议、港式戏剧动力学与动作情绪剪辑图谱（edit_check/EDL/FCPXML/rough_cut 粗剪装配）、3–6s 短镜优先与 Asset SSOT 母板锁（默认只出文本不自动付费渲染）。"
+description: "AI 短剧与视频制片编译器（v4.6.0）：纯叙事盲读、60–100 集微短剧工业协议、港式戏剧动力学与动作情绪剪辑图谱（edit_check/EDL/FCPXML/rough_cut 粗剪装配）、3–6s 短镜优先与 Asset SSOT 母板锁（默认只出文本不自动付费渲染）。"
 license: MIT
 user-invocable: true
 tags: [seedance, gemini-omni, minimax-h3, video-prompt, short-drama, workflow, compiler, cross-model, voice-lock]
 metadata:
-  version: "4.5.0"
+  version: "4.6.0"
   copyright: "Copyright (c) 2026 Eleven1111"
   author:
     name: "Eleven1111"
     github: "https://github.com/Eleven1111"
 ---
 
-# shortdrama-producer (v4.5.0)
+# shortdrama-producer (v4.6.0)
 
 > 由 `scripts/build_entrypoints.py` 单源生成。**按需加载原则**：每次任务只读取命中的 **1 份体裁/工艺卡 + 1 份目标模型方言卡**，禁止全量通读 `references/`。
 
@@ -44,9 +44,9 @@ Use proactively for Seedance 2.5 / Gemini Omni 1.2 / MiniMax H3 / Kling / Veo / 
    - **Unspoiled Start Frames** (never spoil standoff/result at 0.0s; on Flow `prominent people` blocks, fall back to scene-lit 3/4-profile start frames + `FL2V`) + **Voice Identity Lock** (Rung 1 native → Rung 2 unified TTS → Rung 3 text spec).
    - Cross-unit continuation: extract actual last frame via `python3 scripts/frame_handoff.py <prev.mp4>` before writing next unit; never chain off unverified planned states.
 5. **Step 4 — Deterministic Gates, Manifest & Post-Cut Multimodal QA** (`references/prompt-templates.md`, `references/post-cut-and-qa.md`):
-   - Script & Series Gates: `python3 scripts/script_lint.py <ep.md> --mode microdrama` (AI-ism, unfilmable psychology, dialogue caps, villain bleaching) · `python3 scripts/world_state_check.py <world-state.json>` (knowledge boundary, BNDT prop paradox, 3-in-a-row twist anti-entropy)
+   - Script & Series Gates: `python3 scripts/script_lint.py <ep.md> --mode microdrama` (AI-ism, unfilmable psychology, docu/exposition-dump, dialogue caps, villain bleaching) · `python3 scripts/world_state_check.py <world-state.json>` (knowledge boundary, BNDT prop paradox, 3-in-a-row twist anti-entropy) · `python3 scripts/voice_cast_check.py <voice_manifest.json> --require-asr` (one-character-one-voice lock, `pitch=0`, speed/atempo & lip-span guard)
    - Prompt & Editorial Gates (auto-run `scripts/craft_lint.py`): Seedance `diagnose_prompt.py --strict` · Omni 1.2 `omni_check.py --version 1.2-flash` · H3 `h3_check.py -s <5-15>` · Batch `continuity_check.py <shots.md>` · Editorial `python3 scripts/edit_check.py <shots.md> --episode-end` · Bundle + EDL/FCPXML `python3 scripts/compile_manifest.py <shots.md> --out-dir <dir>` · Local Rough Cut `python3 scripts/rough_cut.py <manifest.json> --out rough_cut.mp4 --dry-run`
-   - Post-render QA: trim static holds (`≤2s`) with audio/ASR guardrails, repair localized artifacts via clean-frame overlay, extract high-res cut pairs via `python3 scripts/cut_audit_frames.py <video.mp4>`, and run an **independent multimodal review (Gemini Neon)** — never approve via low-res contact sheets.
+   - Post-render QA: align dubs to 20ms native lip-movement spans, trim static holds (`≤2s`), repair localized artifacts via clean-frame overlay, extract high-res cut pairs (`scripts/cut_audit_frames.py`) + Pillow face-consistency grid + machine-computed timeline, and run a **mandatory fresh-context independent multimodal review (C1–C5)** — never self-approve.
 
 ## Boundaries & Downstream Execution Handoff
 - Core agent generates prompts, continuity sheets, and render manifests with **zero auto-spend**; never call paid video/image APIs without explicit `--dry-run` estimate + user confirmation.

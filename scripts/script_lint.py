@@ -5,12 +5,13 @@
 用法：
   python3 scripts/script_lint.py <script.md> [--mode generic|microdrama] [--strict] [--json]
 
-覆盖五大剧本高发失效模态（对应 Stage 3B 剧本医生通道）：
+覆盖六大剧本高发失效模态（对应 Stage 3B 剧本医生通道）：
   1. AI-ism 黑名单：负向排比（不是X而是Y / 不仅仅是X更是Y）、咨询体抽象词、戏剧性残句、鸡汤式结尾
   2. 不可拍心理描写：动作行直接写“内心十分愤怒 / 心里盘算着 / 意识到”等摄影机拍不到的词
   3. 反派 RLHF 漂白预警：反派突兀忏悔/自我说教（如“我错了，我不该这么做”）
-  4. 竖屏微短剧对白体量与句长（--mode microdrama）：有效中文对白 200–300 字目标、单句 >15 字预警
-  5. 竖屏制式完整度（--mode microdrama）：≥3 种景别标记与集尾悬念断切/钩子标记
+  4. 纪录片解说腔与报幕式对白预警：上帝视角新闻播音旁白、人物替旁白念案情摘要（“正如你所知 / 好在新机换了密码也全重置了”）
+  5. 竖屏微短剧对白体量与句长（--mode microdrama）：有效中文对白 200–300 字目标、单句 >15 字预警
+  6. 竖屏制式完整度（--mode microdrama）：≥3 种景别标记与集尾悬念断切/钩子标记
 """
 from __future__ import annotations
 import argparse, json, pathlib, re, sys
@@ -53,6 +54,18 @@ UNFILMABLE_PSYCH_RE = re.compile(
 VILLAIN_BLEACH_RE = re.compile(
     r"(?:我错了[，,。！!]?\s*(?:请原谅|我忏悔|我不该|是我太贪心)|我不该这么做|我终于明白了爱的真谛)"
     r"|\b(?:I\s+was\s+wrong,?\s+please\s+forgive\s+me|I\s+shouldn'?t\s+have\s+done\s+this)\b",
+    re.I,
+)
+
+DOCU_NARRATION_RE = re.compile(
+    r"(?:据统计|数据显示|据报道|涉案金额高达|这场震惊|这一切(?:都)?要从|让我们(?:把时间拨回|回到)|在[^，。；\n]{2,14}的背景下|业内人士指出)"
+    r"|\b(?:according\s+to\s+reports|little\s+did\s+(?:he|she|they)\s+know|in\s+a\s+world\s+where)\b",
+    re.I,
+)
+
+EXPOSITION_DUMP_RE = re.compile(
+    r"(?:正如你所知|你应该还记得[^，。；！？\n]{2,18}(?:之前|上次)|好在[^，。；！？\n]{2,14}也全(?:重置|更换|重配)了|旧机封存[，,、]?新机和密码都重配了)"
+    r"|\b(?:as\s+you\s+(?:already\s+)?know)\b",
     re.I,
 )
 
@@ -143,6 +156,21 @@ def lint_script(text: str, *, mode: str = "generic") -> dict:
     if m_bleach:
         warnings.append(
             f"疑似反派 RLHF 道德漂白/突兀忏悔（`{m_bleach.group(0)}`）—— 核查是否符合人物工具理性，严禁无铺垫洗白"
+        )
+
+    # 3.5 Documentary narration & exposition-dump dialogue warning
+    docu_hits = [m.group(0) for m in DOCU_NARRATION_RE.finditer(text)]
+    if docu_hits:
+        uniq = " / ".join(dict.fromkeys(docu_hits[:4]))
+        warnings.append(
+            f"命中第三人称纪录片/新闻解说腔（`{uniq}`）—— 剧情片改用角色第一人称事后自白（黑色电影独白）或戏内行动/潜台词呈现"
+        )
+
+    expo_hits = [m.group(0) for m in EXPOSITION_DUMP_RE.finditer(text)]
+    if expo_hits:
+        uniq = " / ".join(dict.fromkeys(expo_hits[:4]))
+        warnings.append(
+            f"命中报幕式案情摘要对白（`{uniq}`）—— 改为生活化电影口语与潜台词，禁让角色替旁白复述设定"
         )
 
     # 4. Dialogue & microdrama metrics

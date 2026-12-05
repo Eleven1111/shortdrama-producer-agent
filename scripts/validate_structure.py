@@ -41,6 +41,7 @@ REQUIRED_PHRASES = {
         (r'scripts/craft_lint\.py', '跨模型工艺与运动物理检查器'),
         (r'scripts/script_lint\.py', '剧本去AI味与反派漂白检查器'),
         (r'scripts/world_state_check\.py', '五维世界状态账本与BNDT校验器'),
+        (r'scripts/voice_cast_check\.py', '多角色一角一音色确定性门禁'),
         (r'scripts/cut_audit_frames\.py', '两段式精准 Seek 切点审片工具'),
         (r'references/series-microdrama-protocol\.md', '连载微短剧全链路工业协议'),
         (r'references/animation-and-emotional-short\.md', '情感成长与动画短片工艺卡'),
@@ -89,6 +90,7 @@ REQUIRED_PHRASES = {
         (r'45\.4%', '正面枚举 keep 实证占比'),
         (r'未揭示态 Start Frame', '首帧零剧透与风控降级协议'),
         (r'Asset SSOT', '核心道具/环境母板锁'),
+        (r'一角一音色', '多角色配音一角一音色硬绑定'),
     ],
     'references/dialects/gemini-omni.md': [
         (r'gemini-omni-1\.2-flash', 'Omni 1.2 版本对齐'),

@@ -1,9 +1,9 @@
 # shortdrama-producer-agent
 
-**模块化 AI 视频与短剧制片编译器（v4.5.0）** — 从一句大白话、一个热帖或一张梗图，端到端产出过闸的跨模型视频 Prompt、60–100 集商业竖屏微短剧工业剧本与状态账本、港式戏剧动力学与剪辑文法图谱（含运镜多样性门禁）、2D 悬疑/成长动画工艺、视觉+声纹双锁连续性设定、EDL/FCPXML 时间线、Google Flow 清单及本地粗剪拼片闭环。
+**模块化 AI 视频与短剧制片编译器（v4.6.0）** — 从一句大白话、一个热帖或一张梗图，端到端产出过闸的跨模型视频 Prompt、60–100 集商业竖屏微短剧工业剧本与状态账本、港式戏剧动力学与剪辑文法图谱（含运镜多样性门禁）、2D 悬疑/成长动画工艺、视觉+声纹双锁连续性设定（含一角一音色门禁 `voice_cast_check.py`）、EDL/FCPXML 时间线、Google Flow 清单及本地粗剪拼片闭环。
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-4.5.0-blue.svg)](manifest.json)
+[![Version](https://img.shields.io/badge/version-4.6.0-blue.svg)](manifest.json)
 [![Corpus](https://img.shields.io/badge/corpus-1%2C076%20clean%20patterns-green.svg)](scripts/seedance_corpus.jsonl.gz)
 [![Dependencies](https://img.shields.io/badge/dependencies-python3%20stdlib%20only-brightgreen.svg)](scripts)
 [![CI](https://github.com/Eleven1111/shortdrama-producer-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/Eleven1111/shortdrama-producer-agent/actions/workflows/ci.yml)
@@ -88,7 +88,7 @@ dist/<project>/
 ```text
 shortdrama-producer-agent/
 ├── SKILL.md & AGENTS.md          # 单源自动生成的双入口（SKILL.md ≤ 80 行）
-├── manifest.json                 # 包元数据与全量依赖清单（v4.5.0）
+├── manifest.json                 # 包元数据与全量依赖清单（v4.6.0）
 ├── install.sh                    # 跨终端安装脚本（支持 --link / --update）
 ├── scripts/                      # FTS5 检索 / 方言与剪辑门禁 / 清单与 EDL·FCPXML 编译器 / 本地粗剪器 / 抽帧交接 / 双入口构建与防腐校验
 ├── references/                   # 核心工艺卡（含港式戏剧动力学与剪辑文法）+ 4 份模型方言卡 + 实证 JSON 底座
@@ -115,7 +115,7 @@ shortdrama-producer-agent/
 
 ### Overview
 
-**shortdrama-producer-agent (v4.5.0)** is a zero-dependency, modular AI video and short-drama compiler. Turn a plain idea, a meme/joke (`adapt`), or a story outline into checked prompts, visual + voice continuity locks, editorial shot graphs (with camera-diversity gate), copyable HTML bundles, NLE timelines (`rough_cut.edl`, `rough_cut.fcpxml`), local `ffmpeg` rough cuts (`rough_cut.py`), and downstream render manifests (`h3_shots.json`, `omni_jobs.json`, `flow_manifest.json`).
+**shortdrama-producer-agent (v4.6.0)** is a zero-dependency, modular AI video and short-drama compiler. Turn a plain idea, a meme/joke (`adapt`), or a story outline into checked prompts, visual + voice continuity locks (`voice_cast_check.py`), editorial shot graphs (with camera-diversity gate), copyable HTML bundles, NLE timelines (`rough_cut.edl`, `rough_cut.fcpxml`), local `ffmpeg` rough cuts (`rough_cut.py`), and downstream render manifests (`h3_shots.json`, `omni_jobs.json`, `flow_manifest.json`).
 
 - **Thin Single-Source Entrypoints**: `scripts/build_entrypoints.py` generates both `SKILL.md` (`≤80` lines) and `AGENTS.md` from one SSOT, loading only the active genre card and engine dialect card on demand.
 - **2026-12 Model Matrix**: Native **Seedance 2.0/2.5** (`≤5,000` char budget), **Gemini Omni 1.2 Flash** (`3–15s` T2V/I2V/R2V, `3–10s` FL2V/extend, `16:9`/`9:16`, plus Chinese TTS lip-sync repair loop), **MiniMax H3** (Base & 6-section Ref2VA), **Kling 3.0 Omni / 4.0**, **Wan 3.0**, **Veo 3.1 / Flow**, **Runway Gen-4.5**, and **Vidu Q2** (OpenAI Sora 2 marked sunset).
