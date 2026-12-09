@@ -414,7 +414,12 @@ def check_editorial(shots: list[dict], *, episode_end: bool = False) -> dict:
     asl = round(statistics.mean(durations), 2) if durations else None
     dur_std = round(statistics.pstdev(durations), 2) if len(durations) >= 2 else 0.0
     if len(durations) >= 4:
-        if dur_std < 0.6:
+        if asl is not None and asl >= 10.0 and dur_std < 0.6:
+            errors.append(
+                f"ASL 节奏死水硬阻断（{len(durations)} 镜时长={durations}，ASL={asl}s ≥ 10s 且 σ={dur_std}s < 0.6s）"
+                " —— 严禁全程长镜等长平铺，必须拆分短切并建立变速波形"
+            )
+        elif dur_std < 0.6:
             warnings.append(
                 f"ASL 节奏波形平直（{len(durations)} 镜时长={durations}，ASL={asl}s，σ={dur_std}s < 0.6s）"
                 " —— 打破等长死水，采用“蓄力(4–6s) → 碎切(1.2–2.5s) → 留白(1.5s)”动态变速波形"
@@ -489,7 +494,12 @@ def check_editorial(shots: list[dict], *, episode_end: bool = False) -> dict:
                 " —— 交替编排固定机位表演（static）、镜内 2–3 拍切镜（multi_cut）、移焦（rack_focus）或拉远孤立（pull）"
             )
     ratio_cap = 0.20 if len(shots) >= 5 else 0.25
-    if len(shots) >= 4 and push_count >= 2 and push_ratio > ratio_cap:
+    if len(shots) >= 4 and push_count >= 2 and push_ratio > 0.25:
+        errors.append(
+            f"全片推镜占比过高硬阻断（{push_count}/{len(shots)} = {push_ratio:.0%} > 25%）"
+            " —— 严禁将 slow push in 当默认运镜，必须改用固定机位靠表演/光影推进与镜内有动机切镜"
+        )
+    elif len(shots) >= 4 and push_count >= 2 and push_ratio > ratio_cap:
         warnings.append(
             f"全片推镜占比过高（{push_count}/{len(shots)} = {push_ratio:.0%} > {ratio_cap:.0%}）"
             " —— 严禁将 slow push in 当默认运镜，建议改用固定机位靠表演/光影推进与镜内有动机切镜"

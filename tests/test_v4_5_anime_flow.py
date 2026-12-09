@@ -37,9 +37,10 @@ Slow pull out from the red alert wall.
 """
         shots = edit_check.parse_editorial_shots(shots_md)
         res = edit_check.check_editorial(shots)
-        joined = "\n".join(res["warnings"])
-        self.assertIn("连续 2 镜同向推镜", joined)
-        self.assertIn("全片推镜占比过高", joined)
+        joined_warn = "\n".join(res["warnings"])
+        joined_err = "\n".join(res["errors"])
+        self.assertIn("连续 2 镜同向推镜", joined_warn)
+        self.assertIn("全片推镜占比过高", joined_err)
         self.assertEqual(res["metrics"]["push_ratio"], 0.4)
 
     def test_edit_check_passes_diverse_2d_anime_camera_grammar(self):

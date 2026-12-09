@@ -1,16 +1,23 @@
 # 后期精剪、零算力修补与多模态独立审片协议（Post-Cut & Multimodal QA）
 
-> 本卡用于渲染出片后的粗剪收紧、零 GPU 成本音画精修与交付前独立终审，避免“低清缩略图自审放行”与“无脑整条重抽”。
+> 本卡覆盖 **Stage 3（定妆与听觉圣经）→ Stage 4（`preflight` + `animatic.py`）→ Stage 5（2 镜金丝雀试拍）→ Stage 6（批量渲染 + `0.5s` Micro-QA）→ Stage 7（`assemble.py`）→ Stage 8（`audit_pack.py` + §5 分级外科修复）→ Stage 9（`preflight --stage deliver` + 停机收口）**。
+
+## 0. Stage 3–6 前置制作与试拍护栏（先锁圣经与 2 镜小样，再全片开跑）
+
+1. **Stage 3 美术定妆与听觉圣经**：多镜批量生成前，必须先锁齐 **角色三视图 + 核心道具/环境母板（Asset SSOT，严禁把 `v1/` 素材混入 `v2/`）+ 1 张定调图**；同步完成 **每角色 1 句试音 WAV**（锁定唯一 `voice_id`、`pitch=0` 与固定基准 `emotion`）与 `flowmusic`（Lyria 3.5）真实配乐选曲（**严禁正弦波假 BGM**，提示词禁用真实作曲家姓名）。
+2. **Stage 4 渲染前总闸门与动态分镜预演**：运行 `python3 scripts/preflight.py production_manifest.json --stage pre-render`（0 ERROR 后出批量首帧），随后默认执行 `python3 scripts/animatic.py production_manifest.json --out animatic.mp4`（0 视频 GPU，5 秒生成可读节奏预演供用户/盲审子代理验收；仅显式传 `--skip-animatic` 时跳过）。
+3. **Stage 5 金丝雀试拍（2 镜 Motion Pilot）**：批量渲染全部镜头前，先抽取 **2 条最高风险镜头**（1 条正面开口对白特写 + 1 条高难度动作/道具交互镜），用 `0.5s` 间隔抽帧核验动态物理、微表演克制度（90% 静止锚）与无平台风控误杀后，再启动 Stage 6 全量渲染。
+4. **Stage 6 单镜落盘即时 Micro-QA**：每条视频片段下载落盘后立即抽取 `0.5s` 帧图检查伪影/畸变；对含原生对白的 AI 片段跑 `gemini-3.5-transcribe`（或本地 ASR）核查音节口吃与吞字，趁页面/VM 还热当场触发单镜局部重抽（最多 3 次）。
 
 ---
 
-## 1. EDL 精剪与音轨护栏（先挤空拍，下刀先看音轨）
+## 1. Stage 7 EDL 精剪与电影级母带合成（`scripts/assemble.py`）
 
 1. **强制压缩 AI 静态僵停**：AI 生成片段天生带起手停顿与结尾雕塑定格。成片送审前必须逐段裁除无信息静态持镜（单段空滞 **`≤2s`**），严禁为凑时长保留 `3–5s` 呆立/空廊/发呆尾帧。
 2. **下刀前先查音轨能量包络 / 20ms 真实开口窗**：任何 `[EDL_TRIM]` 裁剪、Voice Rung 2 配音替换与字幕打点前，须先按 **`15–20ms` 步长提取原视频真实开口窗（`speech_spans.json`）** 并结合 `ffmpeg silencedetect` 对位（画外音/旁白镜须确认画面人物全程闭嘴），Gemini ASR 仅做整句逐字内容核对（避免让 LLM 输出逐字时间戳触发死循环或时间压缩），句首尾留 `≥100–150ms` 气口，**严禁按剧本字数估算硬贴导致音画口型脱节或盲剪切丢字**。
 3. **多时间线字条日历算术闭环核验**：凡含倒叙、插叙或双线平行剪辑的成片，合成前必须对全部时间字条与结尾字卡做**日历算术闭环核对**（统一相对/绝对基准点，如 `10.29` → `四个月前·六月` → `三个月后·九月` → `10.29` → `10.30`），严禁相对时间与绝对月份自相矛盾。
-4. **画面包装与时间交代红线（剧情/动画短片禁角标贴片）**：严格区分「新闻纪实片」与「剧情/2D 动画短片」——剧情/动画片**严禁**在画面角落叠加半透明黑盒 + 色条的新闻/PPT 式角标或剧情解说条（画面保持 100% 干净零贴片）；仅在必要的时间大跨度倒叙/回跳切点，改用 **`0.9s–1.1s` 纯黑底居中细体宽字距极简呼吸转场卡**（无边框、无色条、`0.22s` 淡入淡出，可通过 `scripts/rough_cut.py` 的 `interstitial_before` 自动插入）。
-5. **成片封装硬指标**：统一严格 CFR（如 `24fps`, `VFR=0`）、零黑边（`cropdetect` 验证满幅）、音视频尾差 `<20ms`、无损对齐采样（48kHz 24fps 整数帧对齐）。
+4. **画面包装与时间交代红线（剧情/动画短片禁角标贴片）**：严格区分「新闻纪实片」与「剧情/2D 动画短片」——剧情/动画片**严禁**在画面角落叠加半透明黑盒 + 色条的新闻/PPT 式角标或剧情解说条（画面保持 100% 干净零贴片，`preflight.py` 会拦截 `badge_overlay=true`）；仅在必要的时间大跨度倒叙/回跳切点，改用 **`0.9s–1.1s` 纯黑底居中细体宽字距极简呼吸转场卡**（无边框、无色条、`0.22s` 淡入淡出，由 `scripts/assemble.py` 的 `cards` / `interstitial_before` 自动渲染）。
+5. **成片封装硬指标**：由 `scripts/assemble.py` 统一输出严格 CFR（`24fps`, `VFR=0`）、零黑边（`cropdetect` 验证满幅）、音视频尾差 `<20ms`、48kHz 整数帧对齐母带及机器实测 `timeline_ledger.json`。
 
 ---
 
@@ -27,11 +34,13 @@
 
 ---
 
-## 3. 独立多模态审片门禁（破除“作者自审 + 低清缩略图”假绿）
+## 3. Stage 8 对抗式独立盲审、分级外科修复环与 Stage 9 交付收口
 
-1. **禁止低清全片缩略图或 3 帧抽检替代连续动作核验**：低清联系表与首/中/尾 3 帧抽检看不出周期性乱点头、反复拍物循环、药盒变形、警号换人、鞋履跳变与闪帧穿帮。**所有新渲 H3/视频片段须先输出 `0.5s` 间隔高频抽帧拼图（12–16 帧）**逐帧核验动作连贯性。
-2. **两段式精准 Seek 抽切点对照图**：使用 `scripts/cut_audit_frames.py` 在每处剪辑切点（`cut - 0.12s` / `cut + 0.12s`）与关键道具特写处抽取高分辨率 PNG 拼接对照图。
-   - **技术红线**：24fps 单帧约 `0.0417s`，严禁仅用快速前置 `-ss` 贴着切点偏移 `-0.04s`（极易四舍五入落进同一关键帧制造“已对齐”假象）；必须用两段式精准 seek（`-ss max(0, t-1.0) -i video -ss min(1.0, t)`）。
-3. **独立多模态模型冷眼审片与机器计算时间线账本（零自审放行）**：
-   - **正式成片严禁作者自审直交**：交付前必须同时产出 ① **跨镜人脸/穿搭对照网格**（用 Python `Pillow` 标注镜号拼接，**不依赖可能缺失的 `ffmpeg drawtext`**）、② 高分辨率切点对照图（`scripts/cut_audit_frames.py`）、③ **从 `concat.txt` + `ffprobe` 机器精确累加的镜头时间戳账本**（严禁靠人工估算秒数传给审计员导致静默点误报）、④ `scripts/voice_cast_check.py --require-asr` 声线门禁报告；
-   - 将上述证据包交由**全新无上下文独立多模态子代理（优先 Gemini Neon）**按 C1–C5 盲审：① C1 技术与响度（CFR/黑边/均值与峰值）；② C2 跨镜人脸/眼镜/穿搭一致性；③ C3 电影语感、情绪配音、一角一音色无串戏、ASR 零错字与沉默留白底噪；④ C4 音画口型与字幕对齐；⑤ C5 画面洁净度零角标零水印。所有 `BLOCKER / CRITICAL` 必须归零后方可交付。连载竖屏剧批量导出（如 `EP001.mp4`）前，务必在真实 OLED 手机屏叠加平台透明安全区蒙版抽检暗场噪点与 UI 遮挡。
+1. **禁止低清全片缩略图或 3 帧抽检替代连续动作核验**：所有新渲视频片段须先输出 `0.5s` 间隔抽帧图核验动作连贯性。
+2. **一键产出高信噪比审计证据包（`scripts/audit_pack.py`）**：
+   - 运行 `python3 scripts/audit_pack.py final.mp4 --out-dir audit_pack --manifest production_manifest.json --ledger final_timeline_ledger.json`，自动生成：① **物理探针 `physical_probes.json`**（SHA256 / CFR / 音画尾差 / 响度与削波 / `cropdetect` 黑边 / `freezedetect >2s` / `blackdetect` 闪黑 / `voice_cast_check` / `audio_dropouts`）；② **实体聚类高清横排对比图**（按 `refs` 分组产出 `qa_char_*.png`、`qa_prop_*.png`、`qa_loc_*.png` + `[REF]` 首格，及全片总览 `qa_all_shots_hd.png`）；③ **两段式精准 Seek 切点对照图**（`cuts/cut_NN_pair_*.png`，规避 `-0.04s` 关键帧四舍五入假对齐）；④ **对抗式盲审 Prompt 模板 `blind_audit_prompt.md`** 与 `audit_verdict_template.json`。
+3. **强制独立盲审与分级外科修复环（零自审放行）**：
+   - 将 `audit_pack` 交由**全新无上下文独立多模态子代理**按 C1–C5（技术响度 / 跨镜实体 / 时间线声线 / 音画切点 / 画面洁净零角标）对抗盲审，产出 `audit_verdict.json`（含 `independent_auditor: true` 与精确 `video_sha256`）。
+   - 若判 **`FAIL`**：严格按序走**分级修复**——① **Tier 1 零算力本地修补**（局部干净帧 `overlay` / 裁掉 >2s 静帧 / 改坏字卡 / 重换单句 TTS / 改 `timeline_ledger` 重混母带，成本 = 0 GPU）；② **Tier 2 定向单镜补拍**（仅重抽确认崩坏的 1–3 条镜头）；修复重装后**必须把新版与改动摘要交回同一独立审片子代理做差异复审（Diff Re-Audit）**并更新最新 `video_sha256`，严禁无复审直接改完发货。
+4. **Stage 9 交付门禁与资源停机收口**：
+   - 执行 `python3 scripts/preflight.py --stage deliver --manifest production_manifest.json --video final.mp4 --verdict audit_verdict.json`，核验 `PASS` + `0 CRITICAL` + 实际成片 `SHA256` 完全匹配 + `active_gpu_sessions == 0` & `active_autopilot_jobs == 0`，全部绿灯后方可交付终片。连载竖屏剧批量导出前，叠加平台透明安全区蒙版抽检暗场噪点与 UI 遮挡。

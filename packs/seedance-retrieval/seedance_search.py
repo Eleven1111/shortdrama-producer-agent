@@ -16,7 +16,7 @@ from collections import Counter
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 CORPUS = os.path.join(_HERE, 'seedance_corpus.jsonl.gz')
-REGISTRY = os.path.join(_HERE, '..', 'references', 'reference_registry.json')
+REGISTRY = os.path.join(_HERE, '..', '..', 'references', 'reference_registry.json')
 FTS_CACHE = os.path.join(_HERE, '.corpus_fts.sqlite')
 INDEX_VERSION = 6
 MAX_CLEAN = 6000

@@ -26,7 +26,7 @@ jobs:
 
       - name: Retrieval smoke test (SQLite FTS5)
         run: |
-          python3 scripts/seedance_search.py "police helicopter chasing a white Escalade at night" 3 | python3 -c "
+          python3 packs/seedance-retrieval/seedance_search.py "police helicopter chasing a white Escalade at night" 3 | python3 -c "
           import sys, json
           d = json.load(sys.stdin)
           hits = d.get('hits', [])

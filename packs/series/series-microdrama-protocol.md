@@ -7,7 +7,7 @@
 
 ## Stage 0：剧作宪法与五维世界状态账本（`world-state.json`）
 
-多集连载立项时，先在项目根目录初始化持久化状态文件 `world-state.json`，并用 `python3 scripts/world_state_check.py world-state.json` 做每集定稿后的刚性状态门禁：
+多集连载立项时，先在项目根目录初始化持久化状态文件 `world-state.json`，并用 `python3 packs/series/world_state_check.py world-state.json` 做每集定稿后的刚性状态门禁：
 
 ```json
 {
@@ -59,7 +59,7 @@
   ]
 }
 ```
-> `episode_plan` 为可选逐集结构化表，`scripts/world_state_check.py` 会自动拦截**连续 3 集同类 `cliffhanger_type`** 及**付费卡点集未停在爆前一拍（`stops_before_payoff: false`）**。
+> `episode_plan` 为可选逐集结构化表，`packs/series/world_state_check.py` 会自动拦截**连续 3 集同类 `cliffhanger_type`** 及**付费卡点集未停在爆前一拍（`stops_before_payoff: false`）**。
 
 **跨集上下文三段式装配纪律（替代盲目 Dense RAG，防止第 20 集后套路熵减）**：
 1. **固定长前缀（A 段）**：顶层剧作宪法 + 剧集圣经 + 角色声线表 + 当前批次 BNDT 未来伏笔依赖清单；

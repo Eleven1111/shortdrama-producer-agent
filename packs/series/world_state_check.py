@@ -3,7 +3,7 @@
 """world_state_check.py — 连载短剧五维世界状态账本、BNDT 伏笔与套路反熵减校验器（零依赖）。
 
 用法：
-  python3 scripts/world_state_check.py <world-state.json> [--outline <outline.md>] [--strict] [--json]
+  python3 packs/series/world_state_check.py <world-state.json> [--outline <outline.md>] [--strict] [--json]
 
 覆盖四类长程一致性与套路退化门禁（ConStory-Bench + DraMaze 防线）：
   1. 结构与时间线完备性：校验五维核心键与时间推进非负

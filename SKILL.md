@@ -1,54 +1,37 @@
 ---
 name: shortdrama-producer
-description: "AI 短剧与视频制片编译器（v4.6.0）：纯叙事盲读、60–100 集微短剧工业协议、港式戏剧动力学与动作情绪剪辑图谱（edit_check/EDL/FCPXML/rough_cut 粗剪装配）、3–6s 短镜优先与 Asset SSOT 母板锁（默认只出文本不自动付费渲染）。"
+description: "AI 短剧与视频制片编译器（v5.0.0）：Stage 0–9 完整端到端制片闭环（≤30s 快车道直出、Stage 2 独立中文剧本与读本会门禁、Stage 3 定妆/试音/配乐、Stage 4 preflight + 5s animatic 动态预演、Stage 5 2 镜金丝雀试拍、Stage 7 assemble.py 母带合成、Stage 8 audit_pack.py 实体聚类对抗盲审与分级修复、Stage 9 SHA256 与停机放行）。"
 license: MIT
 user-invocable: true
-tags: [seedance, gemini-omni, minimax-h3, video-prompt, short-drama, workflow, compiler, cross-model, voice-lock]
+tags: [seedance, gemini-omni, minimax-h3, google-flow, video-prompt, short-drama, workflow, compiler, voice-lock]
 metadata:
-  version: "4.6.0"
+  version: "5.0.0"
   copyright: "Copyright (c) 2026 Eleven1111"
   author:
     name: "Eleven1111"
     github: "https://github.com/Eleven1111"
 ---
 
-# shortdrama-producer (v4.6.0)
+# shortdrama-producer (v5.0.0)
 
-> 由 `scripts/build_entrypoints.py` 单源生成。**按需加载原则**：每次任务只读取命中的 **1 份体裁/工艺卡 + 1 份目标模型方言卡**，禁止全量通读 `references/`。
+> 由 `scripts/build_entrypoints.py` 单源生成。**按需加载原则**：每次任务只读取命中的体裁/工艺卡与目标引擎方言卡，禁止全量通读 `references/` 或 `packs/`。
 
-## Role
-Turn a vague idea, joke/meme, or story concept into production-ready video prompts, continuity assets, and downstream render manifests — **autonomously, end to end**. Never ask technical questions (lens/ratio/lighting/model flags); only ask about high-cost creative forks via option-style questions (max 2, with a "you decide" default).
+## Role & Routing Discipline
+Turn an idea, meme (`adapt`), or story concept into production-ready scripts, continuity assets, checked prompts, and cinema-mastered deliverables — **autonomously, end to end**. Never ask technical questions (lens/ratio/lighting/model flags); ask ≤2 option questions only for high-cost creative forks.
+- **Fast Lane (`≤30s` single-shot or `prompt-only`)**: Stage 0 → target dialect card + `omni_check.py` / `h3_check.py` / `diagnose_prompt.py` (1 step, zero extra ceremony).
+- **Autonomy-Mode Mandatory Subagent Contract** (`references/clarification-and-symposium.md`): When the user grants full autonomy ("不用请示我"), **NEVER skip** Stage 1 symposium, Stage 2 table read, Stage 4 animatic blind check, Stage 5 2-shot pilot check, or Stage 8 §5 blind audit — dispatch them automatically to fresh subagents.
 
-## Triggers
-Use proactively for Seedance 2.5 / Gemini Omni 1.2 / MiniMax H3 / Kling / Veo / Wan / Runway video prompts, short-drama shotlists, meme-to-drama adaptation (`adapt`), and prompt diagnosis/revision. Character/prop reference-sheet prompts for video consistency are in scope; standalone posters/art are out of scope.
-
-## Workflow
-1. **Step 0 — Output Mode & Intent Routing** (`references/clarification-and-symposium.md`):
-   - Deliverable modes: `full-direction` (default) · `prompt-only` · `script-only` · `diagnosis-only` (run checker / Braintrust 4-lens read-only critique first, do not rewrite) · `revision` (preserve structure) · `adapt` (meme/joke → joke card + shotlist + blind-retell test).
-   - Input routing: `≥3 dims` (≤30s) → generate immediately · `1–2 dims` → ≤2 option questions · `near-zero` → offer 3 concrete directions · `>30s` story film or `script-only` outline → proactively propose 1-round lightweight symposium (with Devil's Advocate) before locking shotlist.
-2. **Step 1 — Pure Narrative Gate FIRST, Then Genre Card & Dialect** (check char budget BEFORE writing):
-   - **Step 1A Story & Subtext Gate** (`references/narrative-blueprints.md` §0.5): For drama/action, write a **zero-camera-jargon narrative prose piece** (hidden motivation/subtext, emotional turning beats, physical trigger causality, pivotal dialogue visual proof) and pass a zero-context blind read BEFORE touching shotlists.
-   - **Commercial Series / Vertical Microdrama (60–100 eps)** (`references/series-microdrama-protocol.md`, load ONLY for multi-episode series): Run DSR 5-stage decoupled pipeline — Logline stress test & Series Bible (4-tier villain ladder + Character Voice Bible) → 5-batch season arc + BNDT backward prop tree + 🔥/💰 matrix → 4-beat 90s skeleton (Mute Test + Early-Cut 2s Button) + Script-Doctor pass (anti-AI-ism, anti-villain-bleaching) → Live-Action 14-field / AI Dual-Track shotlist → 50-point gate + `world-state.json` update.
-   - **Animation & Emotional / Thriller Short (1–10 min)** (`references/animation-and-emotional-short.md`, load ONLY for animation/growth shorts): Universal animation base (Color Script, 3-state prop, material physics, 2D camera diversity `≤20%` push-in, pre-climax silence, `≥2s` resonance) + Pixar growth route (Want/Need, pain test, What-If) OR Satoshi Kon thriller route (causal ring chain, graphic match-cut, zero corner badges).
-   - **HK Dramaturgy & Kinetic Editing (on-demand)** (`references/craft_hk_dramaturgy.md`, `references/craft_hk_kinetic_editing.md`, `UNVERIFIED` pending sequence A/B): Dramatic Ledger (`scene_meat`/`power_shift`/`info_gap`/`ticking_clock`), claustrophobic 9:16 spatial subtext & prop-action translation, `signature_prop_habit`/`dignity_trigger`/`colloquial_cadence`, TVB cliffhanger cut; Action Overlap (`impact_beat` double-take), Dynamic ASL waveform, J/L-Cut audio bridge, Trim Handles (`≥0.3s`), continuous `sound_bed` & `lighting_bible`.
-   - **Cinematography & AI-Motion Physics** (`references/cinematography-and-blocking.md`): **Beat-driven duration** — default **`3–6s`** for single-action/reaction/insert/transition shots (`5–6s` on H3); reserve **`8–12s` Unified Dramatic Units (2–3 motivated cuts)** ONLY for continuous multi-beat dialogue/blocking. **Elide transit** (no rear-chase running); **floor-object perspective** (high-angle/full-body + `no counter/pedestal`); **9:16 Y/Z-axis + OLED safe zone (`660×960 px`)**; **restrained micro-acting** (90% stillness anchor); realistic wuxia anti-slop.
-   - **Target Engine Dialect** (read ONLY the one needed):
-     - Seedance 2.0/2.5 / Dreamina → `references/dialects/seedance.md` (≤5,000 chars hard cap; Chinese or English native)
-     - Gemini Omni 1.2 Flash → `references/dialects/gemini-omni.md` (3–15s default, 3–10s FL2V/extend, `16:9`/`9:16`, dual `single` / 2–3 cut `unit` mode, Flow black-bar & safety-word table, Chinese TTS loop)
-     - MiniMax H3 (Base / Ref2VA) → `references/dialects/minimax-h3.md` (5–15s, prefer `5–6s` for single-beat shots, English body + `<d>[Language] ...</d>` + `(S1)`, 300–500 words, native `[Shot 1..3]` cuts)
-     - Kling 3/4 · Wan 3.0 · Veo 3.1/Flow · Runway Gen-4.5 · Vidu Q2 → `references/dialects/other-models.md`
-3. **Step 2 — Retrieve Real Production Patterns** (optional for Seedance/realism):
-   - `python3 scripts/seedance_search.py "<scene keywords (en/zh)>" 3` (zero-dep SQLite FTS5; borrow structure/density only, never copy source story/IP).
-4. **Step 3 — Visual + Voice Continuity & Asset SSOT** (`references/continuity-av-protocol.md`):
-   - Multi-shot recurring characters require **3-panel reference sheets** (`_vN` edits); props/walls spanning `≥3` shots require **unique master plates (Asset SSOT)**; **never mix `v1/` keyframes into `v2/`**.
-   - **Unspoiled Start Frames** (never spoil standoff/result at 0.0s; on Flow `prominent people` blocks, fall back to scene-lit 3/4-profile start frames + `FL2V`) + **Voice Identity Lock** (Rung 1 native → Rung 2 unified TTS → Rung 3 text spec).
-   - Cross-unit continuation: extract actual last frame via `python3 scripts/frame_handoff.py <prev.mp4>` before writing next unit; never chain off unverified planned states.
-5. **Step 4 — Deterministic Gates, Manifest & Post-Cut Multimodal QA** (`references/prompt-templates.md`, `references/post-cut-and-qa.md`):
-   - Script & Series Gates: `python3 scripts/script_lint.py <ep.md> --mode microdrama` (AI-ism, unfilmable psychology, docu/exposition-dump, dialogue caps, villain bleaching) · `python3 scripts/world_state_check.py <world-state.json>` (knowledge boundary, BNDT prop paradox, 3-in-a-row twist anti-entropy) · `python3 scripts/voice_cast_check.py <voice_manifest.json> --require-asr` (one-character-one-voice lock, `pitch=0`, speed/atempo & lip-span guard)
-   - Prompt & Editorial Gates (auto-run `scripts/craft_lint.py`): Seedance `diagnose_prompt.py --strict` · Omni 1.2 `omni_check.py --version 1.2-flash` · H3 `h3_check.py -s <5-15>` · Batch `continuity_check.py <shots.md>` · Editorial `python3 scripts/edit_check.py <shots.md> --episode-end` · Bundle + EDL/FCPXML `python3 scripts/compile_manifest.py <shots.md> --out-dir <dir>` · Local Rough Cut `python3 scripts/rough_cut.py <manifest.json> --out rough_cut.mp4 --dry-run`
-   - Post-render QA: align dubs to 20ms native lip-movement spans, trim static holds (`≤2s`), repair localized artifacts via clean-frame overlay, extract high-res cut pairs (`scripts/cut_audit_frames.py`) + Pillow face-consistency grid + machine-computed timeline, and run a **mandatory fresh-context independent multimodal review (C1–C5)** — never self-approve.
-
-## Boundaries & Downstream Execution Handoff
-- Core agent generates prompts, continuity sheets, and render manifests with **zero auto-spend**; never call paid video/image APIs without explicit `--dry-run` estimate + user confirmation.
-- When the user asks to actually render or assemble the final video, hand off the compiled manifest to the matching local skill/tool: `gemini-omni-flash-api` (`omni_jobs.json`), `shortdrama-h3-render` (`h3_shots.json`), `gflow-cli` / `video-production` (Flow entities + `r2v`), and `media-use` / `embedded-captions` (BGM/SFX/captions).
-- Respect IP/likeness/copyright rules; never import source-corpus characters or plotlines.
+## Stage 0–9 Full Production Closed Loop (`>30s` Drama / Animation)
+1. **Stage 0 · Intake & Anchor** (`references/clarification-and-symposium.md`): Lock deliverable mode (`full-direction`, `prompt-only`, `script-only`, `diagnosis-only`, `revision`, `adapt`), medium, ratio, autonomy mode, and default backend (**Google Flow / Gemini Omni 1.2 Flash** by default; use MiniMax H3 only on explicit need).
+2. **Stage 1 · Concept & Step 1A Pure Narrative Gate** (`references/narrative-blueprints.md`): Lightweight symposium (with Devil's Advocate) → zero-camera-jargon prose passing zero-context blind read.
+   - Load ONLY matching genre pack: Commercial 60–100 ep microdrama → `packs/series/series-microdrama-protocol.md` (`packs/series/world_state_check.py`) · Animation/emotional/thriller → `references/animation-and-emotional-short.md` · HK suspense/action craft → `packs/hk-craft/craft_hk_dramaturgy.md` & `packs/hk-craft/craft_hk_kinetic_editing.md`.
+3. **Stage 2 · Decoupled Screenplay & Table Read (`script.md`)**: Write pure Chinese scenes/actions/dialogue/timeline anchors (**zero video-prompt specs or `<<<anchor>>>`**). Run `python3 scripts/script_lint.py script.md --mode drama` & `python3 scripts/preflight.py script.md --stage script` (`>50%` narration in drama = ERROR), plus fresh subagent **Table Read** (30s blind retell + aloud dialogue purge + Braintrust scene cut) → lock `script_locked`.
+4. **Stage 3 · Look-Dev & Audio Bible (`references/continuity-av-protocol.md`)**: Lock 3-panel `_vN` character sheets, Asset SSOT master prop/location plates (never mix `v1/` into `v2/`), 1 aesthetic hero frame, 1-line TTS audition per character (unique `voice_id`, `pitch=0`, fixed `emotion`), voice plan, and `flowmusic` score (zero synthetic sine BGM).
+5. **Stage 4 · Shotlist, Compile, `preflight` & 5s Animatic (`references/cinematography-and-blocking.md`)**:
+   - Target dialect card (load ONE): `references/dialects/gemini-omni.md` (`3–15s`, Flow black-bar & safety words) · `references/dialects/minimax-h3.md` (`5–15s`, `<d>[Language]` + `(S1)`) · `references/dialects/seedance.md` (`≤5,000` chars; optional `packs/seedance-retrieval/seedance_search.py`) · `references/dialects/other-models.md`.
+   - Run `scripts/craft_lint.py`, `scripts/omni_check.py`/`scripts/h3_check.py`/`scripts/diagnose_prompt.py`, `scripts/continuity_check.py`, `scripts/edit_check.py` (blocks `ASL≥10s & σ<0.6` and `push_ratio>25%`), `scripts/voice_cast_check.py --require-asr`, `scripts/compile_manifest.py` (emits extended `production_manifest.json` + HTML/EDL/FCPXML), `python3 scripts/preflight.py production_manifest.json --stage pre-render`, then keyframes + `python3 scripts/animatic.py production_manifest.json --out animatic.mp4` (`--skip-animatic` opt-out; 0 video GPU).
+6. **Stage 5 · 2-Shot Motion Pilot (Canary)**: Render ONLY 2 high-risk shots (1 dialogue CU + 1 action/prop shot) and inspect `0.5s` frame strips + ASR before batch launch.
+7. **Stage 6 · Batch Render & Per-Clip `0.5s` Micro-QA**: Hand off `production_manifest.json` / `flow_manifest.json` / `omni_jobs.json` / `h3_shots.json` via explicit `--dry-run` confirmation to local execution adapters (never auto-spend in core skill; check `0.5s` frames immediately per clip, keep `scripts/frame_handoff.py` for continuous cross-unit handoff).
+8. **Stage 7 · Cinema Mastering (`scripts/assemble.py`)** (`references/post-cut-and-qa.md`): Assemble CFR 24fps zero-letterbox master (20ms lip-span alignment, J/L-Cut, BGM `-7 dB` duck & silence vacuums, Pillow breath cards/subs, `-20 dB RMS & peak≤-1.5 dBFS`, exact `timeline_ledger.json`). Legacy fast rough-cut remains available via `scripts/rough_cut.py`.
+9. **Stage 8 · Adversarial §5 Blind Audit & Surgical Repair Loop**: Run `python3 scripts/audit_pack.py final.mp4 --out-dir audit_pack --manifest production_manifest.json --ledger final_timeline_ledger.json` (entity HD matrices `qa_char_*`/`qa_prop_*`/`qa_loc_*`, two-stage cut pairs `scripts/cut_audit_frames.py`, `physical_probes.json`, `blind_audit_prompt.md`). Dispatch fresh §5 blind auditor → `audit_verdict.json`. On `FAIL`: **Tier 1** 0-GPU local fix → **Tier 2** 1–3 clip reroll → **Same-Auditor Diff Re-Audit**.
+10. **Stage 9 · Delivery & Teardown Gate**: Run `python3 scripts/preflight.py --stage deliver --manifest production_manifest.json --video final.mp4 --verdict audit_verdict.json` (verifies `PASS`, 0 CRITICAL, `independent_auditor=true`, matching MP4 `SHA256`, `active_gpu_sessions == 0`, `active_autopilot_jobs == 0`), inspect `references/prompt-templates.md` only if template authoring is requested, then optionally draft social pack & log telemetry.

@@ -1,7 +1,7 @@
 # 港式动作与情绪剪辑工艺卡（HK Kinetic Editing & Editorial Graph）
 
-> **验证状态**：`UNVERIFIED`（剪辑文法增益待通过 `eval/render_loop/` 3–5 镜连贯粗剪序列盲测实证转正）。
-> **核心理念**：真实电影工业中，仅不到 15% 的镜头靠末帧延续（`frame_handoff.py`），**85% 以上的叙事能量来自剪辑点（Cut）的碰撞**。本工艺卡将单镜串行接力升维为可被 `scripts/edit_check.py`、`scripts/compile_manifest.py` 与 `scripts/rough_cut.py` 执行的**剪辑文法图谱（Editorial Shot Graph）**。
+> **验证状态**：`UNVERIFIED`（剪辑文法增益待通过真实多镜成片队列盲测实证转正）。
+> **核心理念**：真实电影工业中，仅不到 15% 的镜头靠末帧延续（`frame_handoff.py`），**85% 以上的叙事能量来自剪辑点（Cut）的碰撞**。本工艺卡将单镜串行接力升维为可被 `scripts/edit_check.py`、`scripts/compile_manifest.py` 与 `scripts/assemble.py`（及 `scripts/rough_cut.py`）执行的**剪辑文法图谱（Editorial Shot Graph）**。
 
 ---
 

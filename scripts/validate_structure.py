@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""v4.0 结构防腐校验 —— 零容忍防漂移门禁。
+"""v5.0 结构防腐校验 —— 零容忍防漂移门禁。
 
 校验 8 项确定性不变量：
   1. 双入口单源同步（build_entrypoints.py --check）且 SKILL.md ≤ 90 行
-  2. 关键路由契约与 2026-12 核心协议存在
-  3. manifest.json 全量覆盖（零孤儿 references/**/*.md 与 scripts/*.py）+ 版本号同步
+  2. 关键路由契约与 Stage 0–9 核心协议存在
+  3. manifest.json 全量覆盖（零孤儿 references/**/*.md、scripts/*.py 与 packs/**/*）+ 版本号同步
   4. 全部 Markdown 链接与反引号路径零死链
   5. prompt-templates.md 4 条标准模板全部 0 Error 通过自家检查器
   6. 法律文件（LICENSE / NOTICE.md）齐全且被 README 引用
@@ -13,7 +13,7 @@
   8. tests/behavior-cases.json 结构完整
 """
 from __future__ import annotations
-import json, os, pathlib, re, subprocess, sys
+import json, pathlib, re, subprocess, sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SCRIPTS_DIR = ROOT / 'scripts'
@@ -26,7 +26,7 @@ import omni_check  # noqa: E402
 
 REQUIRED_PHRASES = {
     'SKILL.md': [
-        (r'references/clarification-and-symposium\.md', '意图分流与神仙会路由'),
+        (r'references/clarification-and-symposium\.md', '意图分流、神仙会与全权自动子代理契约'),
         (r'references/narrative-blueprints\.md', '分体裁剧作蓝图'),
         (r'references/cinematography-and-blocking\.md', '导演摄影调度卡'),
         (r'references/continuity-av-protocol\.md', '视觉+声纹双锁协议'),
@@ -34,34 +34,39 @@ REQUIRED_PHRASES = {
         (r'references/dialects/gemini-omni\.md', 'Omni 1.2 方言卡'),
         (r'references/dialects/minimax-h3\.md', 'MiniMax H3 方言卡'),
         (r'references/dialects/other-models\.md', '跨模型方言卡'),
+        (r'scripts/preflight\.py', '三阶段前置与交付放行门禁'),
+        (r'scripts/animatic\.py', '零视频 GPU 动态分镜预演器'),
+        (r'scripts/assemble\.py', '电影级本地母带合成器'),
+        (r'scripts/audit_pack\.py', '对抗式独立盲审证据包生成器'),
         (r'scripts/compile_manifest\.py', '交付清单编译器'),
         (r'scripts/edit_check\.py', '剪辑文法与戏剧节奏确定性门禁'),
-        (r'scripts/rough_cut\.py', '本地粗剪装配器'),
+        (r'scripts/rough_cut\.py', '兼容粗剪装配器'),
         (r'scripts/frame_handoff\.py', '本地抽帧交接器'),
         (r'scripts/craft_lint\.py', '跨模型工艺与运动物理检查器'),
-        (r'scripts/script_lint\.py', '剧本去AI味与反派漂白检查器'),
-        (r'scripts/world_state_check\.py', '五维世界状态账本与BNDT校验器'),
+        (r'scripts/script_lint\.py', '剧本去AI味与解说腔检查器'),
         (r'scripts/voice_cast_check\.py', '多角色一角一音色确定性门禁'),
         (r'scripts/cut_audit_frames\.py', '两段式精准 Seek 切点审片工具'),
-        (r'references/series-microdrama-protocol\.md', '连载微短剧全链路工业协议'),
+        (r'packs/series/series-microdrama-protocol\.md', '连载微短剧按需包'),
+        (r'packs/series/world_state_check\.py', '五维世界状态账本与BNDT校验器'),
+        (r'packs/hk-craft/craft_hk_dramaturgy\.md', '港式戏剧动力学按需包'),
+        (r'packs/hk-craft/craft_hk_kinetic_editing\.md', '港式动作情绪剪辑按需包'),
+        (r'packs/seedance-retrieval/seedance_search\.py', 'Seedance 检索按需包'),
         (r'references/animation-and-emotional-short\.md', '情感成长与动画短片工艺卡'),
-        (r'references/craft_hk_dramaturgy\.md', '港式戏剧动力学工艺卡'),
-        (r'references/craft_hk_kinetic_editing\.md', '港式动作与情绪剪辑工艺卡'),
-        (r'references/post-cut-and-qa\.md', '后期精剪与独立多模态审片协议'),
+        (r'references/post-cut-and-qa\.md', '后期精剪与对抗盲审协议'),
     ],
-    'references/craft_hk_dramaturgy.md': [
+    'packs/hk-craft/craft_hk_dramaturgy.md': [
         (r'scene_meat', '戏肉账本字段'),
         (r'power_shift', '权力反转字段'),
         (r'Pacing Flatline', '节奏平直门禁'),
         (r'Cliffhanger Gate', '集尾高点截断门禁'),
     ],
-    'references/craft_hk_kinetic_editing.md': [
+    'packs/hk-craft/craft_hk_kinetic_editing.md': [
         (r'Action Overlap', '动作重叠剪辑'),
         (r'Dynamic ASL', '动态节奏变速'),
         (r'audio_pre_lap', 'J-Cut 声画错位'),
         (r'sound_bed', '全局声景粘合层'),
     ],
-    'references/series-microdrama-protocol.md': [
+    'packs/series/series-microdrama-protocol.md': [
         (r'BNDT', '逆向叙事依赖树'),
         (r'world-state\.json', '五维世界状态账本'),
         (r'静音测试', 'Mute Test 静音视觉检验'),
@@ -108,8 +113,11 @@ REQUIRED_PHRASES = {
 PLACEHOLDER_RE = re.compile(r'\b(TODO|TBD|FIXME|XXX)\b')
 PERSONAL_PATH_RE = re.compile(r'/Users/[A-Za-z0-9._-]+/')
 MD_LINK_RE = re.compile(r'\[[^\]]*\]\(([^)]+)\)')
-BACKTICK_PATH_RE = re.compile(r'`((?:references|scripts|eval|docs)/[A-Za-z0-9_./-]+\.(?:md|py|json|gz))`')
+BACKTICK_PATH_RE = re.compile(r'`((?:references|scripts|packs|docs)/[A-Za-z0-9_./-]+\.(?:md|py|json|gz))`')
 BARE_MD_RE = re.compile(r'`([a-z0-9_-]+\.md)`')
+ALLOWED_BARE_MD = {
+    'shots.md', 'ep.md', 'outline.md', 'script.md', 'blind_audit_prompt.md',
+}
 
 
 def check_entrypoints(errors: list[str]) -> None:
@@ -154,7 +162,7 @@ def check_links(errors: list[str]) -> None:
             if not (base / t).exists():
                 errors.append(f'死链: {rel} -> {t}')
         for bare in BARE_MD_RE.findall(text):
-            if bare not in all_md_names and bare not in {'shots.md', 'ep.md', 'outline.md'}:
+            if bare not in all_md_names and bare not in ALLOWED_BARE_MD:
                 errors.append(f'裸文件名死引用: {rel} -> `{bare}`')
 
 
@@ -188,7 +196,15 @@ def check_manifest_and_version(errors: list[str]) -> None:
         if rel not in decl_scripts:
             errors.append(f'孤儿脚本（未登记 manifest）: {rel}')
 
-    for group in ('scripts', 'references'):
+    decl_packs = set(m.get('dependencies', {}).get('packs', []))
+    for p in sorted((ROOT / 'packs').rglob('*')):
+        if not p.is_file() or '__pycache__' in p.parts or p.name.startswith('.'):
+            continue
+        rel = p.relative_to(ROOT).as_posix()
+        if rel not in decl_packs:
+            errors.append(f'孤儿按需包文件（未登记 manifest.dependencies.packs）: {rel}')
+
+    for group in ('scripts', 'references', 'packs'):
         for rel in m.get('dependencies', {}).get(group, []):
             if not (ROOT / rel).exists():
                 errors.append(f'manifest 指向不存在文件: {rel}')
@@ -234,6 +250,8 @@ def check_hygiene_and_legal(errors: list[str]) -> None:
     scan_paths = [ROOT / 'SKILL.md', ROOT / 'AGENTS.md', ROOT / 'README.md']
     scan_paths += list((ROOT / 'references').rglob('*.md'))
     scan_paths += list((ROOT / 'scripts').glob('*.py'))
+    scan_paths += list((ROOT / 'packs').rglob('*.md'))
+    scan_paths += list((ROOT / 'packs').rglob('*.py'))
     for p in scan_paths:
         rel = p.relative_to(ROOT).as_posix()
         txt = p.read_text(encoding='utf-8', errors='replace')
@@ -274,7 +292,7 @@ def main() -> int:
             print(f'  - {e}')
         return 1
     mv = json.loads((ROOT / 'manifest.json').read_text(encoding='utf-8')).get('version', '?')
-    print(f'v{mv} 结构防腐校验全部通过（单源入口/manifest全覆盖/零死链/README同步/4标准模板全绿/零隐私路径）。')
+    print(f'v{mv} 结构防腐校验全部通过（单源入口/manifest与packs全覆盖/零死链/README同步/4标准模板全绿/零隐私路径）。')
     return 0
 
 

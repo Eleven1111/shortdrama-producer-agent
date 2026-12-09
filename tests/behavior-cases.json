@@ -1,7 +1,7 @@
 {
   "meta": {
     "purpose": "workflow 层行为规格。LLM 行为无法用断言自动测，所以 expected 是自然语言验收条款 —— 供人或另一个模型判定，也用于回归复核。",
-    "note": "与 eval/render_loop/cases.json 分工不同：那份测的是出片质量（需要渲染），这份测的是 agent 的对话行为（不需要渲染）。",
+    "note": "本文件测的是 agent 的对话行为（不需要渲染）；历史渲染 A/B 用例已归档于 archive/v4.6.0-pre-slim。",
     "how_to_run": "在干净会话里逐条把 request 发给 agent，对照 expected 判定。任一条不符即为回归。",
     "required_categories": ["routing", "platform", "output-mode", "asset-binding", "reference-image", "boundary", "constraint-hardening"]
   },

@@ -1,0 +1,565 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""preflight.py — 短剧全链路三阶段确定性前置与交付放行门禁（纯 Python stdlib）。
+
+三阶段物理门禁：
+  --stage script     : Stage 2 剧本定稿门禁（script_lint + 禁英文 Prompt 混入 + 对白/默片校验 + 日历闭环）
+  --stage pre-render : Stage 4 渲染前总闸门（一角一音色 / 资产 SSOT 与跨版本隔离 / 日历算术 / 后端时长画幅 / 运镜与 ASL 死水 / 零角标 / 真实配乐）
+  --stage deliver    : Stage 9 交付放行门禁（independent_auditor=true + PASS + 0 CRITICAL + 真实 MP4 SHA256 核验 + GPU/定时任务归零）
+"""
+from __future__ import annotations
+
+import argparse
+import datetime
+import hashlib
+import json
+import pathlib
+import re
+import shutil
+import statistics
+import subprocess
+import sys
+
+HERE = pathlib.Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+
+import edit_check  # noqa: E402
+import script_lint  # noqa: E402
+import voice_cast_check  # noqa: E402
+
+PROMPT_LEAK_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("Duration/Aspect 规格头", re.compile(r"(?m)^\s*(?:Duration|Aspect\s+ratio)\s*[:：]", re.I)),
+    ("H3/Omni 结构段", re.compile(r"\b(?:integrated_multimodal_description|subject_definitions|overall_soundscape)\b")),
+    ("Seedance 锚点语法", re.compile(r"<<<[^<>]+>>>")),
+)
+
+ZH_NUM = {
+    "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6,
+    "七": 7, "八": 8, "九": 9, "十": 10, "十一": 11, "十二": 12,
+}
+MONTH_LABEL_RE = re.compile(r"(?:^|[\s·•\-/,(])(十二|十一|十|[一二三四五六七八九]|1[0-2]|0?[1-9])月(?![前后])")
+REL_MONTH_RE = re.compile(r"(十二|十一|十|[一二三四五六七八九两]|\d+)\s*个月([前后])")
+VERSION_TOKEN_RE = re.compile(r"(?:^|[_/.-])(v\d+)(?:$|[_/.-])", re.I)
+
+
+def _zh_or_int(tok: str) -> int | None:
+    tok = tok.strip()
+    if tok in ZH_NUM:
+        return ZH_NUM[tok]
+    if tok.isdigit():
+        return int(tok)
+    return None
+
+
+def _shift_month(year: int, month: int, delta_months: int) -> tuple[int, int]:
+    total = year * 12 + (month - 1) + delta_months
+    return total // 12, (total % 12) + 1
+
+
+def check_calendar_anchors(anchors: list[dict]) -> list[str]:
+    """Validate calendar arithmetic consistency across timeline_anchors."""
+    errors: list[str] = []
+    if not anchors:
+        return errors
+
+    base_anchor = next((a for a in anchors if isinstance(a, dict) and a.get("base_anchor")), None)
+    if base_anchor is None:
+        base_anchor = next((a for a in anchors if isinstance(a, dict) and a.get("iso_date")), None)
+
+    base_date: datetime.date | None = None
+    if base_anchor and base_anchor.get("iso_date"):
+        try:
+            base_date = datetime.date.fromisoformat(str(base_anchor["iso_date"])[:10])
+        except ValueError:
+            errors.append(f"时间线基准锚点 iso_date 非法: {base_anchor.get('iso_date')!r}")
+            return errors
+
+    # Track per-anchor parsed dates relative to base or first anchor
+    anchor_dates: list[tuple[str, datetime.date]] = []
+    for idx, anc in enumerate(anchors):
+        if not isinstance(anc, dict):
+            continue
+        aid = str(anc.get("id") or f"anchor_{idx + 1}")
+        label = str(anc.get("label") or anc.get("text") or "")
+        iso_raw = anc.get("iso_date")
+        parsed_date: datetime.date | None = None
+        if iso_raw:
+            try:
+                parsed_date = datetime.date.fromisoformat(str(iso_raw)[:10])
+            except ValueError:
+                errors.append(f"时间锚点 `{aid}` iso_date 非法: {iso_raw!r}")
+                continue
+
+        # Determine relative month offset from explicit field or label text ("四个月前")
+        rel_months = anc.get("rel_months")
+        if rel_months is None:
+            m_rel = REL_MONTH_RE.search(label)
+            if m_rel:
+                n = _zh_or_int(m_rel.group(1))
+                if n is not None:
+                    rel_months = -n if m_rel.group(2) == "前" else n
+
+        # Determine baseline date for this anchor
+        ref_date = base_date
+        if anc.get("relative_to"):
+            target = next((d for name, d in anchor_dates if name == anc["relative_to"]), None)
+            if target:
+                ref_date = target
+
+        label_month = None
+        m_lbl = MONTH_LABEL_RE.search(label)
+        if m_lbl:
+            label_month = _zh_or_int(m_lbl.group(1))
+
+        if parsed_date is not None and label_month is not None and parsed_date.month != label_month:
+            errors.append(
+                f"时间锚点 `{aid}` 标签月份({label_month}月)与 iso_date({parsed_date.isoformat()}) 自相矛盾"
+            )
+
+        if rel_months is not None and ref_date is not None and not anc.get("base_anchor"):
+            exp_y, exp_m = _shift_month(ref_date.year, ref_date.month, int(rel_months))
+            if parsed_date is not None and (parsed_date.year != exp_y or parsed_date.month != exp_m):
+                errors.append(
+                    f"时间线日历算术矛盾 `{aid}` (`{label}`): 从基准 {ref_date.strftime('%Y-%m')} "
+                    f"偏移 {int(rel_months):+d} 月应为 {exp_y:04d}-{exp_m:02d}，实际为 {parsed_date.strftime('%Y-%m')}"
+                )
+            if label_month is not None and label_month != exp_m:
+                errors.append(
+                    f"时间线日历算术矛盾 `{aid}` (`{label}`): 从基准 {ref_date.strftime('%Y-%m')} "
+                    f"偏移 {int(rel_months):+d} 月应为 {exp_m}月，文本却写为 {label_month}月"
+                )
+
+        if parsed_date is not None:
+            anchor_dates.append((aid, parsed_date))
+        elif ref_date is not None and rel_months is not None:
+            exp_y, exp_m = _shift_month(ref_date.year, ref_date.month, int(rel_months))
+            anchor_dates.append((aid, datetime.date(exp_y, exp_m, min(ref_date.day, 28))))
+
+    return errors
+
+
+def check_script_stage(
+    script_text: str,
+    *,
+    mode: str = "drama",
+    silent_film: bool = False,
+    manifest: dict | None = None,
+) -> dict:
+    """Validate Stage 2 independent screenplay (script.md)."""
+    lint_res = script_lint.lint_script(script_text, mode=mode)
+    errors = list(lint_res["errors"])
+    warnings = list(lint_res["warnings"])
+
+    for label, pat in PROMPT_LEAK_PATTERNS:
+        if pat.search(script_text):
+            errors.append(
+                f"独立剧本 Stage 2 禁止混入 `{label}` —— 剧本只写分场/动作/中文台词/时间锚点，Prompt 留在 Stage 4"
+            )
+
+    if not silent_film and lint_res["metrics"]["dialogue_lines"] == 0:
+        errors.append("未解析到任何有效台词行（Stage 2 剧本须含可读对白；纯默片请加 --silent-film）")
+
+    if manifest and isinstance(manifest.get("timeline_anchors"), list):
+        errors.extend(check_calendar_anchors(manifest["timeline_anchors"]))
+
+    return {
+        "stage": "script",
+        "errors": errors,
+        "warnings": warnings,
+        "metrics": lint_res["metrics"],
+    }
+
+
+def _flatten_voice_entries(manifest: dict) -> list[dict]:
+    cast = manifest.get("cast") or {}
+    items: list[dict] = []
+
+    if isinstance(cast, dict):
+        for role_key, cfg in cast.items():
+            if not isinstance(cfg, dict):
+                continue
+            items.append({
+                "id": f"cast:{role_key}",
+                "character": cfg.get("base_character") or role_key,
+                "voice_id": cfg.get("voice_id") or cfg.get("voice") or "",
+                "pitch": cfg.get("pitch", 0),
+                "emotion": cfg.get("emotion", ""),
+                "speed": cfg.get("speed", 1.0),
+            })
+
+    for sh in manifest.get("shots") or []:
+        sid = sh.get("id") or "?"
+        for idx, dlg in enumerate(sh.get("dialogue") or [], 1):
+            if not isinstance(dlg, dict):
+                continue
+            char = str(dlg.get("character") or dlg.get("speaker") or dlg.get("spk") or "").strip()
+            base = voice_cast_check.normalize_role(char)
+            cast_cfg = cast.get(char) or cast.get(base) or {}
+            vid = dlg.get("voice_id") or dlg.get("voice") or cast_cfg.get("voice_id") or ""
+            items.append({
+                "id": str(dlg.get("id") or f"{sid}_{idx}"),
+                "character": char,
+                "base_character": dlg.get("base_character") or base,
+                "voice_id": vid,
+                "pitch": dlg.get("pitch") if dlg.get("pitch") is not None else cast_cfg.get("pitch", 0),
+                "emotion": dlg.get("emotion") or cast_cfg.get("emotion") or "",
+                "speed": dlg.get("speed") if dlg.get("speed") is not None else cast_cfg.get("speed", 1.0),
+                "atempo": dlg.get("atempo"),
+                "duration": dlg.get("dur") or dlg.get("duration"),
+                "window_dur": dlg.get("window_dur") or (
+                    (float(dlg["t1"]) - float(dlg["t0"])) if dlg.get("t0") is not None and dlg.get("t1") is not None else None
+                ),
+            })
+    return items
+
+
+def check_prerender_stage(
+    manifest: dict,
+    manifest_dir: pathlib.Path,
+    *,
+    skip_file_check: bool = False,
+    require_keyframes: bool = False,
+) -> dict:
+    """Validate Stage 4 production_manifest.json before batch video rendering."""
+    errors: list[str] = []
+    warnings: list[str] = []
+
+    shots = manifest.get("shots") or []
+    if not shots:
+        return {"stage": "pre-render", "errors": ["production_manifest.json 中 shots 为空"], "warnings": [], "metrics": {}}
+
+    meta = manifest.get("meta") or {}
+    medium = str(meta.get("medium") or "drama").lower()
+    backend = str(meta.get("backend") or "flow").lower()
+
+    # 1. Voice cast lock (when cast or shot dialogue exists)
+    voice_items = _flatten_voice_entries(manifest)
+    if voice_items:
+        vres = voice_cast_check.check_voice_manifest({"lines": voice_items}, require_asr=False)
+        errors.extend(vres["errors"])
+        warnings.extend(vres["warnings"])
+
+    # 2. Asset SSOT & cross-version isolation
+    assets = manifest.get("assets") or {}
+    project_ver = str(meta.get("version_tag") or "").lower()
+    if not project_ver:
+        for part in manifest_dir.parts:
+            if re.fullmatch(r"v\d+", part, re.I):
+                project_ver = part.lower()
+                break
+
+    asset_versions_seen: dict[str, set[str]] = {}
+    for aid, acfg in assets.items():
+        if not isinstance(acfg, dict):
+            continue
+        apath = str(acfg.get("path") or "").strip()
+        if apath and not skip_file_check and not (manifest_dir / apath).exists():
+            errors.append(f"资产 SSOT 缺失文件: assets[{aid}] -> {apath}")
+        if apath and project_ver:
+            path_vers = {m.group(1).lower() for m in VERSION_TOKEN_RE.finditer(apath)}
+            for pv in path_vers:
+                if pv != project_ver and not acfg.get("allow_cross_version"):
+                    errors.append(f"跨版本资产目录污染: 项目 `{project_ver}` 引用了 `{aid}` 路径 `{apath}`")
+
+    for sh in shots:
+        sid = sh.get("id") or "?"
+        post = sh.get("post") or {}
+        override = bool(post.get("version_override"))
+        for ref in sh.get("refs") or []:
+            if assets and ref not in assets:
+                if skip_file_check or not (manifest_dir / ref).exists():
+                    errors.append(f"镜 {sid}: refs `{ref}` 未在 manifest.assets 注册且路径不存在")
+            base_entity = re.sub(r"_v\d+$", "", str(ref), flags=re.I)
+            m_v = re.search(r"_(v\d+)$", str(ref), re.I)
+            if m_v and not override:
+                asset_versions_seen.setdefault(base_entity, set()).add(m_v.group(1).lower())
+        if require_keyframes and not skip_file_check:
+            sf = sh.get("start_frame")
+            if sf and not (manifest_dir / sf).exists():
+                errors.append(f"镜 {sid}: start_frame 文件缺失 `{sf}`")
+
+    for ent, vers in sorted(asset_versions_seen.items()):
+        if len(vers) > 1:
+            errors.append(f"跨版本资产混用: 实体 `{ent}` 同时出现版本 {sorted(vers)}（请锁定单一当前版本或显式标注 version_override）")
+
+    # 3. Calendar arithmetic closure
+    if isinstance(manifest.get("timeline_anchors"), list):
+        errors.extend(check_calendar_anchors(manifest["timeline_anchors"]))
+
+    # 4. Backend duration & aspect ratio bounds + Corner badge block + Editorial grammar
+    durations: list[float] = []
+    cam_moves: list[str | None] = []
+    for sh in shots:
+        sid = sh.get("id") or "?"
+        dur = sh.get("duration")
+        ratio = str(sh.get("aspect_ratio") or meta.get("aspect_ratio") or "9:16")
+        if dur is not None:
+            dval = float(dur)
+            durations.append(dval)
+            b_mode = str(sh.get("mode") or "").lower()
+            if backend in {"flow", "omni"}:
+                hi = 10.0 if b_mode in {"fl2v", "extend"} else 15.0
+                if dval < 3.0 or dval > hi:
+                    errors.append(f"镜 {sid}: {backend}({b_mode or 'default'}) 时长 {dval}s 越界（允许 3–{int(hi)}s）")
+                if ratio not in {"16:9", "9:16"}:
+                    errors.append(f"镜 {sid}: {backend} 不支持画幅 `{ratio}`（仅 16:9 / 9:16）")
+            elif backend == "h3":
+                if dval < 5.0 or dval > 15.0:
+                    errors.append(f"镜 {sid}: MiniMax H3 时长 {dval}s 越界（允许 5–15s）")
+            elif backend == "seedance":
+                if dval < 4.0 or dval > 30.0:
+                    errors.append(f"镜 {sid}: Seedance 时长 {dval}s 越界（允许 4–30s）")
+
+        ed = sh.get("editorial") or {}
+        cam = sh.get("camera") or ed.get("camera_move")
+        if not cam and sh.get("body"):
+            cam = edit_check._infer_camera_move_from_body(str(sh["body"]))
+        cam_moves.append(str(cam).lower() if cam else None)
+
+        post = sh.get("post") or {}
+        if medium not in {"news", "docu", "documentary"} and post.get("badge_overlay"):
+            errors.append(f"镜 {sid}: 剧情/动画片（medium={medium}）严禁角标/PPT 贴片（badge_overlay=true）")
+
+    # ASL deadlock check
+    asl = round(statistics.mean(durations), 2) if durations else None
+    dur_std = round(statistics.pstdev(durations), 2) if len(durations) >= 2 else 0.0
+    if len(durations) >= 4 and asl is not None and asl >= 10.0 and dur_std < 0.6:
+        errors.append(f"ASL 节奏死水硬阻断: {len(durations)} 镜 ASL={asl}s ≥ 10s 且 σ={dur_std}s < 0.6s")
+
+    # Camera push ratio check
+    push_count = sum(1 for m in cam_moves if m == "push")
+    push_ratio = round(push_count / len(shots), 3) if shots else 0.0
+    if len(shots) >= 4 and push_count >= 2 and push_ratio > 0.25:
+        errors.append(f"全片推镜占比过高硬阻断: {push_count}/{len(shots)} = {push_ratio:.0%} > 25%")
+
+    # Optional editorial sequence consistency when shots carry scale/facing/motion metadata
+    pseudo_shots = []
+    for idx, sh in enumerate(shots, 1):
+        ed = sh.get("editorial") or {}
+        if any(ed.get(k) is not None for k in ("scale", "facing", "motion_dir", "trim_in", "trim_out")):
+            pseudo_shots.append({
+                "n": idx,
+                "total": len(shots),
+                "header": f"# shot {idx} / {len(shots)}",
+                "time_jump": ed.get("cut_type") == "time_jump",
+                "edit": ed,
+                "drama": sh.get("drama") or {},
+                "body": sh.get("body") or "",
+                "parse_errors": [],
+                "duration": sh.get("duration"),
+                "scale": ed.get("scale"),
+                "scale_explicit": ed.get("scale") is not None,
+                "facing": ed.get("facing"),
+                "motion_dir": ed.get("motion_dir"),
+                "cut_type": ed.get("cut_type") or "hard_cut",
+                "subject": str(ed.get("subject") or "").lower(),
+                "impact_beat": bool(ed.get("impact_beat")),
+                "axis_reset": bool(ed.get("axis_reset")),
+                "turnaround": bool(ed.get("turnaround")),
+                "trim_in": ed.get("trim_in"),
+                "trim_out": ed.get("trim_out"),
+                "camera_move": cam_moves[idx - 1],
+            })
+    if len(pseudo_shots) == len(shots) and shots:
+        ed_res = edit_check.check_editorial(pseudo_shots)
+        for e in ed_res["errors"]:
+            if e not in errors:
+                errors.append(e)
+        for w in ed_res["warnings"]:
+            if w not in warnings:
+                warnings.append(w)
+
+    # 5. Audio spotting check
+    spotting = manifest.get("audio_spotting") or {}
+    sound_bed = manifest.get("sound_bed") or {}
+    score_file = spotting.get("score_file") or sound_bed.get("file")
+    score_source = str(spotting.get("score_source") or sound_bed.get("name") or "").lower()
+    if any(tok in score_source for tok in ("sine", "synth_sine", "python_sine")):
+        errors.append(f"严禁使用合成正弦波假配乐（score_source={score_source!r}）—— 改用 flowmusic 真实器乐 WAV")
+    if score_file and not skip_file_check:
+        sf_path = pathlib.Path(score_file)
+        if not sf_path.is_absolute():
+            sf_path = manifest_dir / sf_path
+        if not sf_path.is_file():
+            errors.append(f"音频统筹配乐文件缺失: {score_file}")
+
+    return {
+        "stage": "pre-render",
+        "errors": errors,
+        "warnings": warnings,
+        "metrics": {
+            "shots": len(shots),
+            "voice_entries": len(voice_items),
+            "asl_s": asl,
+            "duration_std_s": dur_std,
+            "push_ratio": push_ratio,
+        },
+    }
+
+
+def _sha256_file(path: pathlib.Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def check_deliver_stage(
+    video_path: pathlib.Path,
+    verdict_path: pathlib.Path,
+    *,
+    manifest: dict | None = None,
+) -> dict:
+    """Validate Stage 9 final delivery gate (PASS verdict + SHA256 + teardown == 0)."""
+    errors: list[str] = []
+    warnings: list[str] = []
+
+    if not video_path.is_file():
+        errors.append(f"交付成片不存在: {video_path}")
+    if not verdict_path.is_file():
+        errors.append(f"独立审片裁决文件不存在: {verdict_path}")
+    if errors:
+        return {"stage": "deliver", "errors": errors, "warnings": warnings, "metrics": {}}
+
+    actual_sha = _sha256_file(video_path)
+    verdict_data = json.loads(verdict_path.read_text(encoding="utf-8"))
+
+    if verdict_data.get("independent_auditor") is not True:
+        errors.append("audit_verdict.json 缺少 `independent_auditor: true` —— 严禁作者自审放行")
+    if str(verdict_data.get("verdict") or "").upper() != "PASS":
+        errors.append(f"独立审片未放行（verdict={verdict_data.get('verdict')!r} != 'PASS'）")
+    crit = int(verdict_data.get("critical_count") or 0)
+    defects_crit = sum(
+        1 for d in (verdict_data.get("defects") or [])
+        if isinstance(d, dict) and str(d.get("severity") or "").upper() == "CRITICAL"
+    )
+    if crit != 0 or defects_crit != 0:
+        errors.append(f"独立审片仍存在 CRITICAL 缺陷（critical_count={crit}, list={defects_crit}），不可交付")
+
+    expected_sha = str(verdict_data.get("video_sha256") or "").strip().lower()
+    if not expected_sha:
+        errors.append("audit_verdict.json 缺少 `video_sha256` —— 无法确认审片版本与待交付成片一致")
+    elif expected_sha != actual_sha.lower():
+        errors.append(
+            f"成片 SHA256 不一致（审片针对 {expected_sha[:12]}…，实际文件为 {actual_sha[:12]}…）—— 改片后必须触发同子代理差异复审"
+        )
+
+    teardown = verdict_data.get("teardown") or (manifest or {}).get("teardown")
+    if isinstance(teardown, dict):
+        gpu = int(teardown.get("active_gpu_sessions") or 0)
+        auto = int(teardown.get("active_autopilot_jobs") or 0)
+        if gpu != 0:
+            errors.append(f"检测到残留 GPU 会话未销毁（active_gpu_sessions={gpu} != 0）")
+        if auto != 0:
+            errors.append(f"检测到残留后台定时任务未停止（active_autopilot_jobs={auto} != 0）")
+
+    # Quick ffprobe sanity check if installed
+    has_video = None
+    has_audio = None
+    if shutil.which("ffprobe"):
+        proc = subprocess.run(
+            ["ffprobe", "-v", "error", "-print_format", "json", "-show_streams", str(video_path)],
+            capture_output=True, text=True, check=False,
+        )
+        if proc.returncode != 0:
+            errors.append(f"ffprobe 读取交付成片失败: {proc.stderr.strip()}")
+        else:
+            streams = json.loads(proc.stdout).get("streams", [])
+            has_video = any(s.get("codec_type") == "video" for s in streams)
+            has_audio = any(s.get("codec_type") == "audio" for s in streams)
+            if not has_video:
+                errors.append("交付成片缺少视频流")
+            if not has_audio:
+                warnings.append("交付成片未检测到音频流")
+
+    return {
+        "stage": "deliver",
+        "errors": errors,
+        "warnings": warnings,
+        "metrics": {
+            "actual_sha256": actual_sha,
+            "verdict": verdict_data.get("verdict"),
+            "critical_count": crit,
+            "has_video": has_video,
+            "has_audio": has_audio,
+        },
+    }
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="shortdrama-producer v5.0 三阶段确定性门禁")
+    ap.add_argument("target", nargs="?", help="输入路径（script.md / production_manifest.json / final.mp4）")
+    ap.add_argument("--stage", required=True, choices=["script", "pre-render", "deliver"])
+    ap.add_argument("--script", help="显式指定 script.md 路径")
+    ap.add_argument("--manifest", help="显式指定 production_manifest.json 路径")
+    ap.add_argument("--video", help="deliver 阶段待交付 .mp4 路径")
+    ap.add_argument("--verdict", help="deliver 阶段独立审片 audit_verdict.json 路径")
+    ap.add_argument("--mode", choices=["generic", "drama", "microdrama"], default="drama")
+    ap.add_argument("--silent-film", action="store_true", help="script 阶段允许零对白纯默片")
+    ap.add_argument("--skip-file-check", action="store_true", help="pre-render 阶段跳过本地媒体文件存在性检查")
+    ap.add_argument("--require-keyframes", action="store_true", help="pre-render 阶段强制核验 start_frame 文件已落盘")
+    ap.add_argument("--strict", action="store_true", help="将 warning 也视为非零退出码")
+    ap.add_argument("--json", action="store_true")
+    args = ap.parse_args()
+
+    manifest_data = None
+    manifest_dir = pathlib.Path.cwd()
+    if args.manifest:
+        mp = pathlib.Path(args.manifest).expanduser().resolve()
+        manifest_data = json.loads(mp.read_text(encoding="utf-8"))
+        manifest_dir = mp.parent
+
+    if args.stage == "script":
+        sp = args.script or args.target
+        if not sp:
+            print("[ERROR] --stage script 需提供剧本文件路径", file=sys.stderr)
+            return 1
+        txt = pathlib.Path(sp).read_text(encoding="utf-8", errors="replace")
+        res = check_script_stage(txt, mode=args.mode, silent_film=args.silent_film, manifest=manifest_data)
+    elif args.stage == "pre-render":
+        mp_raw = args.manifest or args.target
+        if not mp_raw:
+            print("[ERROR] --stage pre-render 需提供 production_manifest.json 路径", file=sys.stderr)
+            return 1
+        mp = pathlib.Path(mp_raw).expanduser().resolve()
+        manifest_data = json.loads(mp.read_text(encoding="utf-8"))
+        res = check_prerender_stage(
+            manifest_data,
+            mp.parent,
+            skip_file_check=args.skip_file_check,
+            require_keyframes=args.require_keyframes,
+        )
+    else:
+        vp_raw = args.video or args.target or (manifest_data.get("output_video") if manifest_data else None)
+        ver_raw = args.verdict or (manifest_data.get("audit_verdict_ref") if manifest_data else None)
+        if not vp_raw or not ver_raw:
+            print("[ERROR] --stage deliver 需提供 --video 与 --verdict 路径", file=sys.stderr)
+            return 1
+        vp = pathlib.Path(vp_raw)
+        if not vp.is_absolute() and not vp.exists():
+            vp = manifest_dir / vp
+        ver = pathlib.Path(ver_raw)
+        if not ver.is_absolute() and not ver.exists():
+            ver = manifest_dir / ver
+        res = check_deliver_stage(vp, ver, manifest=manifest_data)
+
+    if args.json:
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+    else:
+        print(f"preflight [{res['stage']}] | errors={len(res['errors'])} warnings={len(res['warnings'])}")
+        for e in res["errors"]:
+            print(f"  [ERROR] {e}")
+        for w in res["warnings"]:
+            print(f"  [WARN]  {w}")
+        if not res["errors"] and not res["warnings"]:
+            print("  全部门禁通过。")
+
+    if res["errors"] or (args.strict and res["warnings"]):
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,25 +1,21 @@
 """v4.0 全量工具回归测试：compile_manifest / frame_handoff / h3_check / omni 1.2 / continuity 分隔符 / build_entrypoints / render_adapter omni+h3。"""
 import html.parser
 import json
-import os
 import pathlib
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-sys.path.insert(0, str(ROOT / "eval" / "render_loop"))
 
 import compile_manifest  # noqa: E402
 import continuity_check  # noqa: E402
 import frame_handoff  # noqa: E402
 import h3_check  # noqa: E402
 import omni_check  # noqa: E402
-import render_adapter  # noqa: E402
 
 
 class _PreExtractor(html.parser.HTMLParser):
@@ -157,43 +153,6 @@ class V4ToolsTests(unittest.TestCase):
             self.assertTrue((tdir / "end.png").is_file())
             self.assertGreater((tdir / "end.png").stat().st_size, 100)
             self.assertTrue((tdir / "start.png").is_file())
-
-    def test_render_adapter_omni_and_h3_checkpoint_guards(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            tdir = pathlib.Path(tmp)
-            fake_cli = tdir / "fake_cli.py"
-            fake_cli.write_text(
-                "import pathlib, sys\n"
-                "args = sys.argv[1:]\n"
-                "out = args[args.index('--output')+1] if '--output' in args else args[args.index('--out')+1]\n"
-                "pathlib.Path(out).write_bytes(b'fake-mp4-bytes')\n",
-                encoding="utf-8",
-            )
-            fake_img = tdir / "ref.png"
-            fake_img.write_bytes(b"png")
-
-            with patch.dict(os.environ, {"GEMINI_API_KEY": "test-only"}):
-                r1 = render_adapter.render_omni(
-                    "Rainy street.", "c01A", tmp, ratio="9:16", duration=10,
-                    resolution="360p", generate_script=str(fake_cli),
-                )
-                self.assertEqual("ok", r1["status"])
-                self.assertTrue(pathlib.Path(r1["video"]).is_file())
-                # Second call reuses checkpoint without re-invoking subprocess
-                with patch.object(render_adapter.subprocess, "run") as mock_run:
-                    r2 = render_adapter.render_omni(
-                        "Rainy street.", "c01A", tmp, ratio="9:16", duration=10,
-                        resolution="360p", generate_script=str(fake_cli),
-                    )
-                    self.assertEqual(r1, r2)
-                    mock_run.assert_not_called()
-
-            h1 = render_adapter.render_h3(
-                "H3 prompt.", "c01B", tmp, image=str(fake_img), duration=10,
-                render_script=str(fake_cli),
-            )
-            self.assertEqual("ok", h1["status"])
-            self.assertTrue(pathlib.Path(h1["video"]).is_file())
 
 
 if __name__ == "__main__":

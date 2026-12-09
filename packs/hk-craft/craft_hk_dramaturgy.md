@@ -1,13 +1,13 @@
 # 港式戏剧动力学工艺卡（HK Dramaturgy & Spatial Subtext）
 
-> **验证状态**：`UNVERIFIED`（剧作与分镜规律待通过 `eval/render_loop/` 3–5 镜连贯序列盲测实证转正）。
+> **验证状态**：`UNVERIFIED`（剧作与分镜规律待通过真实多镜成片队列盲测实证转正；历史评测脚手架归档于 `archive/v4.6.0-pre-slim`）。
 > **按需加载原则**：仅在强冲突商战/警匪/复仇/市井爽剧或需要压榨单场戏剧张力时挂载；严禁与 `references/animation-and-emotional-short.md` 混用。
 
 ---
 
 ## 1. 戏肉账本（Dramatic Ledger）— 每场必有桥段，废戏一刀切
 
-借鉴黄金时代港片“奋斗房”与 TVB 编审制：**不按文学线性铺垫，而是按每 15–20 秒一个强情绪/信息反转点排兵布阵**。在现有物理状态账本（防穿帮）旁，并行维护每场/每镜的轻量级结构化戏剧元数据，由 `scripts/edit_check.py` 与 `scripts/world_state_check.py` 机械校验：
+借鉴黄金时代港片“奋斗房”与 TVB 编审制：**不按文学线性铺垫，而是按每 15–20 秒一个强情绪/信息反转点排兵布阵**。在现有物理状态账本（防穿帮）旁，并行维护每场/每镜的轻量级结构化戏剧元数据，由 `scripts/edit_check.py` 与 `packs/series/world_state_check.py` 机械校验：
 
 ```text
 # drama: {"scene_meat": "试探", "power_shift": "A压制B -> 突发证物 -> B反制A", "info_gap": "观众知杯中有药但B假装不知", "ticking_clock": "电梯距顶层剩12秒"}

@@ -129,6 +129,8 @@ def parse_blocks(text: str) -> list[dict]:
                         "impact_beat", "overlap_frames", "audio_pre_lap",
                         "audio_post_lap", "speed", "camera", "camera_move",
                         "start_frame", "silence_bed", "interstitial_before", "interstitial",
+                        "refs", "sfx_gain", "keep_native_sfx_gain", "fade_out",
+                        "badge_overlay", "silence_cut_offset", "allow_static_hold",
                     }
                 },
                 "drama": {},
@@ -198,14 +200,35 @@ def parse_blocks(text: str) -> list[dict]:
         interstitial_before = edit.get("interstitial_before") or edit.get("interstitial")
         start_frame = str(edit.get("start_frame")) if edit.get("start_frame") else f"keyframes/kf_{b['n']:02d}.jpg"
 
+        raw_refs = edit.get("refs")
+        if isinstance(raw_refs, list):
+            refs = [str(r).strip() for r in raw_refs if str(r).strip()]
+        elif isinstance(raw_refs, str):
+            refs = [r.strip() for r in re.split(r"[,;/]+", raw_refs) if r.strip()]
+        else:
+            refs = []
+
+        cam_move = (
+            str(edit.get("camera") or edit.get("camera_move")).lower()
+            if (edit.get("camera") or edit.get("camera_move"))
+            else None
+        )
+        sfx_gain = float(edit.get("keep_native_sfx_gain") or edit.get("sfx_gain") or 0.0)
+        fade_out = float(edit.get("fade_out") or 0.0)
+        badge_overlay = bool(edit.get("badge_overlay"))
+        allow_static_hold = bool(edit.get("allow_static_hold"))
+        silence_cut_offset = (
+            float(edit["silence_cut_offset"])
+            if edit.get("silence_cut_offset") is not None
+            else None
+        )
+
         editorial = {
             "scale": str(edit.get("scale")).upper() if edit.get("scale") else None,
             "facing": str(edit.get("facing")).upper() if edit.get("facing") else None,
             "motion_dir": str(edit.get("motion_dir")) if edit.get("motion_dir") else None,
             "subject": str(edit.get("subject")) if edit.get("subject") else None,
-            "camera_move": str(edit.get("camera") or edit.get("camera_move")).lower()
-            if (edit.get("camera") or edit.get("camera_move"))
-            else None,
+            "camera_move": cam_move,
             "cut_type": str(edit.get("cut_type") or edit.get("cut") or "hard_cut").lower(),
             "trim_in": round(ti, 3),
             "trim_out": round(to, 3),
@@ -217,6 +240,16 @@ def parse_blocks(text: str) -> list[dict]:
             "audio_post_lap_s": round(float(edit.get("audio_post_lap") or 0.0), 3),
             "silence_bed": silence_bed,
             "interstitial_before": str(interstitial_before) if interstitial_before else None,
+        }
+
+        post_cfg = {
+            "trim_in": round(ti, 3),
+            "trim_out": round(to, 3),
+            "keep_native_sfx_gain": round(sfx_gain, 3),
+            "fade_out": round(fade_out, 3),
+            "badge_overlay": badge_overlay,
+            "allow_static_hold": allow_static_hold,
+            "silence_cut_offset": silence_cut_offset,
         }
 
         parsed.append({
@@ -232,6 +265,10 @@ def parse_blocks(text: str) -> list[dict]:
             "aspect_ratio": ratio,
             "anchors": anchors,
             "start_frame": start_frame,
+            "refs": refs,
+            "dialogue": [],
+            "camera": cam_move,
+            "post": post_cfg,
             "editorial": editorial,
             "drama": b["drama"],
         })
@@ -475,6 +512,7 @@ def compile_bundle(
     default_ref: str = "refs/character_sheet.png",
     omni_resolution: str = "360p",
     fps: int = 24,
+    sidecar: dict | None = None,
 ) -> dict:
     sound_bed, lighting_bible = parse_project_meta(src_text)
     shots = parse_blocks(src_text)
@@ -548,13 +586,65 @@ def compile_bundle(
         build_fcpxml(title, shots, sound_bed=sound_bed or None, fps=fps), encoding="utf-8"
     )
 
+    shot_entries = [
+        {
+            "id": s["id"],
+            "duration": s["duration"],
+            "aspect_ratio": s["aspect_ratio"],
+            "char_count": s["char_count"],
+            "anchors": s["anchors"],
+            "start_frame": s["start_frame"],
+            "refs": s["refs"],
+            "dialogue": s["dialogue"],
+            "camera": s["camera"],
+            "post": s["post"],
+            "prompt_file": f"prompts/{s['id']}.txt",
+            "video_file": f"videos/{s['id']}.mp4",
+            "editorial": s["editorial"],
+            "drama": s["drama"] or None,
+        }
+        for s in shots
+    ]
+
+    sc = sidecar or {}
+    shot_overrides = sc.get("shots") or {}
+    if isinstance(shot_overrides, list):
+        shot_overrides = {item["id"]: item for item in shot_overrides if isinstance(item, dict) and item.get("id")}
+    if isinstance(shot_overrides, dict):
+        for sh in shot_entries:
+            ov = shot_overrides.get(sh["id"])
+            if not isinstance(ov, dict):
+                continue
+            for k in ("start_frame", "refs", "dialogue", "camera", "video_file"):
+                if k in ov:
+                    sh[k] = ov[k]
+            if isinstance(ov.get("post"), dict):
+                sh["post"].update(ov["post"])
+            if isinstance(ov.get("editorial"), dict):
+                sh["editorial"].update(ov["editorial"])
+
     manifest = {
+        "schema_version": "5.0",
         "title": title,
         "fps": fps,
         "shot_count": len(shots),
         "total_duration_s": sum(s["duration"] for s in shots),
         "effective_duration_s": round(sum(s["editorial"]["effective_duration_s"] for s in shots), 3),
         "anchors": sorted({a for s in shots for a in s["anchors"]}),
+        "meta": sc.get("meta") or {
+            "aspect_ratio": shots[0]["aspect_ratio"],
+            "medium": "drama",
+            "backend": "flow",
+        },
+        "cast": sc.get("cast") or {},
+        "assets": sc.get("assets") or {},
+        "timeline_anchors": sc.get("timeline_anchors") or [],
+        "audio_spotting": sc.get("audio_spotting") or {
+            "score_file": (sound_bed or {}).get("file"),
+            "bed_db": (sound_bed or {}).get("gain_db", -22),
+            "speech_duck_db": -7.0,
+        },
+        "cards": sc.get("cards") or [],
         "sound_bed": sound_bed or {
             "name": "room_tone_default",
             "desc": "Continuous ambient room tone bed across all cuts (set # sound_bed: in shots.md)",
@@ -562,6 +652,7 @@ def compile_bundle(
             "file": None,
         },
         "lighting_bible": lighting_bible or None,
+        "audit_verdict_ref": sc.get("audit_verdict_ref"),
         "files": {
             "html": "index.html",
             "text": "all_prompts.txt",
@@ -571,21 +662,10 @@ def compile_bundle(
             "edl": "rough_cut.edl",
             "fcpxml": "rough_cut.fcpxml",
         },
-        "shots": [
-            {
-                "id": s["id"],
-                "duration": s["duration"],
-                "aspect_ratio": s["aspect_ratio"],
-                "char_count": s["char_count"],
-                "anchors": s["anchors"],
-                "prompt_file": f"prompts/{s['id']}.txt",
-                "video_file": f"videos/{s['id']}.mp4",
-                "editorial": s["editorial"],
-                "drama": s["drama"] or None,
-            }
-            for s in shots
-        ],
+        "shots": shot_entries,
     }
+    if "timeline" in sc:
+        manifest["timeline"] = sc["timeline"]
     (out_dir / "production_manifest.json").write_text(
         json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
@@ -601,15 +681,20 @@ def main() -> int:
     ap.add_argument("--omni-resolution", choices=["360p", "720p", "1080p", "4k"], default="360p",
                     help="omni_jobs.json 预设分辨率（默认 360p 金丝雀预览）")
     ap.add_argument("--fps", type=int, default=24, help="EDL/FCPXML 帧率（默认 24）")
+    ap.add_argument("--sidecar", help="可选：v5.0 元数据 sidecar JSON（cast/assets/timeline_anchors/audio_spotting 等）")
     ap.add_argument("--json", action="store_true", help="输出编译摘要 JSON")
     args = ap.parse_args()
 
     try:
         src = pathlib.Path(args.input).read_text(encoding="utf-8", errors="replace")
+        sc = None
+        if args.sidecar:
+            sc = json.loads(pathlib.Path(args.sidecar).read_text(encoding="utf-8"))
         manifest = compile_bundle(
             src, pathlib.Path(args.out_dir),
             title=args.title, default_ref=args.default_ref,
             omni_resolution=args.omni_resolution, fps=args.fps,
+            sidecar=sc,
         )
     except (OSError, ValueError) as exc:
         print(f"[ERROR] {exc}", file=sys.stderr)

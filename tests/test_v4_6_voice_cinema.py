@@ -171,5 +171,6 @@ def test_skill_frontmatter_valid_yaml():
     parts = text.split("---", 2)
     assert len(parts) == 3
     meta = yaml.safe_load(parts[1])
+    manifest = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8"))
     assert meta["name"] == "shortdrama-producer"
-    assert meta["metadata"]["version"] == "4.6.0"
+    assert meta["metadata"]["version"] == manifest["version"]

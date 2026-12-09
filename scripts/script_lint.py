@@ -3,15 +3,16 @@
 """script_lint.py — 短剧/微短剧剧本确定性医生检查器（零依赖）。
 
 用法：
-  python3 scripts/script_lint.py <script.md> [--mode generic|microdrama] [--strict] [--json]
+  python3 scripts/script_lint.py <script.md> [--mode generic|drama|microdrama] [--strict] [--json]
 
-覆盖六大剧本高发失效模态（对应 Stage 3B 剧本医生通道）：
+覆盖七大剧本高发失效模态（对应 Stage 2 独立剧本读本会门禁）：
   1. AI-ism 黑名单：负向排比（不是X而是Y / 不仅仅是X更是Y）、咨询体抽象词、戏剧性残句、鸡汤式结尾
   2. 不可拍心理描写：动作行直接写“内心十分愤怒 / 心里盘算着 / 意识到”等摄影机拍不到的词
   3. 反派 RLHF 漂白预警：反派突兀忏悔/自我说教（如“我错了，我不该这么做”）
-  4. 纪录片解说腔与报幕式对白预警：上帝视角新闻播音旁白、人物替旁白念案情摘要（“正如你所知 / 好在新机换了密码也全重置了”）
-  5. 竖屏微短剧对白体量与句长（--mode microdrama）：有效中文对白 200–300 字目标、单句 >15 字预警
-  6. 竖屏制式完整度（--mode microdrama）：≥3 种景别标记与集尾悬念断切/钩子标记
+  4. 纪录片解说腔与报幕式对白预警：上帝视角新闻播音旁白、人物替旁白念案情摘要（“正如你所知 / 好在……全重置了”）
+  5. 剧情片旁白占比红线（v5.0）：旁白/画外音中文字数占比 >50% 阻断为解说稿
+  6. 竖屏微短剧对白体量与句长（--mode microdrama）：有效中文对白 200–300 字目标、单句 >15 字预警
+  7. 竖屏制式完整度（--mode microdrama）：≥3 种景别标记与集尾悬念断切/钩子标记
 """
 from __future__ import annotations
 import argparse, json, pathlib, re, sys
@@ -64,7 +65,7 @@ DOCU_NARRATION_RE = re.compile(
 )
 
 EXPOSITION_DUMP_RE = re.compile(
-    r"(?:正如你所知|你应该还记得[^，。；！？\n]{2,18}(?:之前|上次)|好在[^，。；！？\n]{2,14}也全(?:重置|更换|重配)了|旧机封存[，,、]?新机和密码都重配了)"
+    r"(?:正如你所知|你应该还记得[^，。；！？\n]{2,18}(?:之前|上次)|好在[^，。；！？\n]{2,18}(?:也全|全都|都已)(?:重置|更换|重配|换齐|处理完)了|前情提要|顺便交代一下)"
     r"|\b(?:as\s+you\s+(?:already\s+)?know)\b",
     re.I,
 )
@@ -79,34 +80,145 @@ CLIFFHANGER_RE = re.compile(
     re.I,
 )
 
-# Dialogue extraction: `角色名（提示）："台词"` or `角色名：台词`
+# Dialogue extraction: supports plain `角色名（提示）："台词"`, Markdown bullets/bold `- **角色名（提示）**：台词`, and Markdown tables
 DIALOGUE_LINE_RE = re.compile(
-    r"^\s*(?![#>\-\*△♪📺🎣【\[])"
-    r"(?P<speaker>[\u4e00-\u9fffA-Za-z0-9_]{1,12})"
-    r"(?:[（(][^）)\n]{0,24}[）)])?\s*[:：]\s*"
+    r"^\s*(?![#△♪📺🎣【\[])"
+    r"(?:[-*+>]\s+)*"
+    r"(?:\*\*|__)?"
+    r"(?P<speaker>[\u4e00-\u9fffA-Za-z0-9_ ·]{1,16}?)"
+    r"(?:\*\*|__)?"
+    r"(?:\s*[（(](?P<tag>[^）)\n]{0,28})[）)])?"
+    r"(?:\*\*|__)?"
+    r"\s*[:：]\s*"
     r"(?P<utterance>.+?)\s*$"
+)
+TABLE_SEP_RE = re.compile(r"^\s*\|?(?:\s*:?-+:?\s*\|)+\s*:?-*:?\s*\|?\s*$")
+QUOTED_TEXT_RE = re.compile(r'[“"「『](.+?)[”"」』]')
+NARRATION_SPEAKER_RE = re.compile(
+    r"(?:旁白|解说|画外|独白|narrator|voiceover|\bvo\b|_vo|\bos\b|_os)",
+    re.I,
 )
 QUOTE_STRIP_RE = re.compile(r'^[“"「『]+|[”"」』]+$')
 SENTENCE_SPLIT_RE = re.compile(r"[。！？!?；;\n]+")
 
+META_PREFIXES = {
+    "集号", "剧名", "主爽点", "上集钩子", "关键词", "场号", "地点", "人物", "时间",
+    "音效", "配乐", "备注", "镜号", "时长", "画幅", "景别", "机位", "运镜",
+    "画面", "动作", "构图", "灯光", "提示词", "角色", "台词", "对白", "场次",
+    "主题", "前提", "结局", "转场", "衔接", "状态", "声音", "字幕",
+    "duration", "aspect", "ratio", "aspect ratio", "scale", "camera", "prompt",
+    "note", "sfx", "bgm", "shot", "scene", "id", "speaker", "text", "line",
+    "refs", "start state", "end state", "transition", "edit", "drama", "sound_bed",
+    "lighting_bible", "entity glossary", "dialogue", "utterance", "audio",
+}
 
-def extract_dialogue_lines(text: str) -> list[tuple[str, str]]:
-    """Extract (speaker, utterance) pairs from screenplay/microdrama text."""
-    results: list[tuple[str, str]] = []
-    meta_prefixes = {"集号", "剧名", "主爽点", "上集钩子", "关键词", "场号", "地点", "人物", "时间", "音效", "配乐", "备注"}
-    for line in text.splitlines():
+
+def _strip_md_inline(s: str) -> str:
+    return re.sub(r"[*_`]+", "", s).strip()
+
+
+def _extract_dialogue_entries(text: str) -> list[tuple[str, str, str]]:
+    """Extract (speaker, stage_tag, utterance) triples from screenplay/Markdown text."""
+    results: list[tuple[str, str, str]] = []
+    table_spk_col: int | None = None
+    table_utt_col: int | None = None
+
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line:
+            table_spk_col = None
+            table_utt_col = None
+            continue
+
+        # Markdown table parsing
+        if "|" in line and (line.startswith("|") or line.count("|") >= 2):
+            if TABLE_SEP_RE.match(line):
+                continue
+            cells_raw = [c.strip() for c in line.strip("|").split("|")]
+            cells = [_strip_md_inline(c) for c in cells_raw]
+            lowered = [c.lower() for c in cells]
+            if any(c in {"角色", "speaker", "character", "人物", "说话人"} for c in lowered) and any(
+                c in {"台词", "对白", "dialogue", "utterance", "line", "text", "内容"} for c in lowered
+            ):
+                table_spk_col = next(
+                    i for i, c in enumerate(lowered)
+                    if c in {"角色", "speaker", "character", "人物", "说话人"}
+                )
+                table_utt_col = next(
+                    i for i, c in enumerate(lowered)
+                    if c in {"台词", "对白", "dialogue", "utterance", "line", "text", "内容"}
+                )
+                continue
+            # Also extract embedded `**Speaker**："..."` segments inside multi-line `<br>` table cells
+            embedded_hits: list[tuple[str, str, str]] = []
+            for cell_r in cells_raw:
+                for sub in re.split(r"<br\s*/?>", cell_r, flags=re.I):
+                    m_sub = DIALOGUE_LINE_RE.match(sub.strip())
+                    if not m_sub:
+                        continue
+                    sp_s = _strip_md_inline(m_sub.group("speaker"))
+                    tg_s = _strip_md_inline(m_sub.group("tag") or "")
+                    if not sp_s or sp_s.lower() in META_PREFIXES:
+                        continue
+                    ut_s = QUOTE_STRIP_RE.sub("", re.sub(r"[🎣📺].*$", "", m_sub.group("utterance").strip()).strip()).strip()
+                    ut_s = re.sub(r"[（(]\d+\s*字[）)]$", "", ut_s).strip()
+                    if ut_s:
+                        embedded_hits.append((sp_s, tg_s, QUOTE_STRIP_RE.sub("", ut_s).strip()))
+            if embedded_hits:
+                results.extend(embedded_hits)
+                continue
+            if table_spk_col is not None and table_utt_col is not None:
+                if max(table_spk_col, table_utt_col) < len(cells):
+                    raw_spk = cells[table_spk_col]
+                    utt_cell = cells[table_utt_col]
+                else:
+                    continue
+            elif len(cells) >= 2:
+                # Headerless table: require explicit quoted speech or VO tag to avoid shotlist false-positives
+                utt_idx = next((i for i, c in enumerate(cells) if QUOTED_TEXT_RE.search(c)), None)
+                if utt_idx is None or utt_idx == 0:
+                    continue
+                raw_spk = cells[utt_idx - 1]
+                if len(raw_spk) > 20 or re.match(r"^(?:\d+(?:\.\d+)?[-–~]?\d*(?:\.\d+)?s?|shot_?\d+)$", raw_spk, re.I):
+                    raw_spk = cells[utt_idx - 2] if utt_idx >= 2 else ""
+                utt_cell = cells[utt_idx]
+            else:
+                continue
+
+            if not raw_spk or not utt_cell or utt_cell in {"—", "-", "无", "None", "(none)"}:
+                continue
+            m_sp = re.match(r"^([\u4e00-\u9fffA-Za-z0-9_ ·]{1,16}?)(?:\s*[（(]([^）)]+)[）)])?$", raw_spk)
+            if not m_sp:
+                continue
+            speaker = m_sp.group(1).strip()
+            tag = (m_sp.group(2) or "").strip()
+            if speaker.lower() in META_PREFIXES:
+                continue
+            utt = QUOTE_STRIP_RE.sub("", re.sub(r"[🎣📺].*$", "", utt_cell).strip()).strip()
+            if utt:
+                results.append((speaker, tag, utt))
+            continue
+
+        table_spk_col = None
+        table_utt_col = None
+
         m = DIALOGUE_LINE_RE.match(line)
         if not m:
             continue
-        speaker = m.group("speaker").strip()
-        if speaker in meta_prefixes:
+        speaker = _strip_md_inline(m.group("speaker"))
+        tag = _strip_md_inline(m.group("tag") or "")
+        if not speaker or speaker.lower() in META_PREFIXES:
             continue
         utt = QUOTE_STRIP_RE.sub("", m.group("utterance").strip())
-        # Strip trailing hook/preview tags
         utt = re.sub(r"[🎣📺].*$", "", utt).strip()
         if utt:
-            results.append((speaker, utt))
+            results.append((speaker, tag, utt))
     return results
+
+
+def extract_dialogue_lines(text: str) -> list[tuple[str, str]]:
+    """Extract (speaker, utterance) pairs from screenplay/microdrama text."""
+    return [(spk, utt) for spk, _, utt in _extract_dialogue_entries(text)]
 
 
 def lint_script(text: str, *, mode: str = "generic") -> dict:
@@ -173,9 +285,22 @@ def lint_script(text: str, *, mode: str = "generic") -> dict:
             f"命中报幕式案情摘要对白（`{uniq}`）—— 改为生活化电影口语与潜台词，禁让角色替旁白复述设定"
         )
 
-    # 4. Dialogue & microdrama metrics
-    dlg_lines = extract_dialogue_lines(text)
+    # 4. Dialogue, narration ratio & microdrama metrics
+    entries = _extract_dialogue_entries(text)
+    dlg_lines = [(spk, utt) for spk, _, utt in entries]
     total_cjk_dlg = sum(len(CJK_RE.findall(u)) for _, u in dlg_lines)
+    narration_cjk_chars = sum(
+        len(CJK_RE.findall(utt))
+        for spk, tag, utt in entries
+        if NARRATION_SPEAKER_RE.search(f"{spk} {tag}")
+    )
+    narration_ratio = round(narration_cjk_chars / total_cjk_dlg, 3) if total_cjk_dlg else 0.0
+    if total_cjk_dlg >= 40 and narration_ratio > 0.50:
+        errors.append(
+            f"剧情片旁白/画外音占比过高（{narration_cjk_chars}/{total_cjk_dlg} = {narration_ratio:.0%} > 50%），"
+            "退化为新闻解说稿 —— 压缩旁白，用戏内动作与对手戏承载信息"
+        )
+
     long_sentences: list[tuple[str, int]] = []
     for _, utt in dlg_lines:
         for seg in SENTENCE_SPLIT_RE.split(utt):
@@ -212,6 +337,8 @@ def lint_script(text: str, *, mode: str = "generic") -> dict:
         "metrics": {
             "dialogue_lines": len(dlg_lines),
             "dialogue_cjk_chars": total_cjk_dlg,
+            "narration_cjk_chars": narration_cjk_chars,
+            "narration_ratio": narration_ratio,
             "over_15_char_sentences": len(long_sentences),
             "shot_sizes_found": shot_sizes,
             "has_tail_cliffhanger": has_cliffhanger,
@@ -222,7 +349,7 @@ def lint_script(text: str, *, mode: str = "generic") -> dict:
 def main() -> int:
     ap = argparse.ArgumentParser(description="短剧/微短剧剧本确定性医生检查器")
     ap.add_argument("file", nargs="?", help="剧本文件路径；缺省读 stdin")
-    ap.add_argument("--mode", choices=["generic", "microdrama"], default="generic")
+    ap.add_argument("--mode", choices=["generic", "drama", "microdrama"], default="generic")
     ap.add_argument("--strict", action="store_true", help="将 warning 也视为非零退出码")
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args()

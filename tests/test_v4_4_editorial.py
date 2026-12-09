@@ -7,6 +7,8 @@ import xml.etree.ElementTree as ET
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "packs" / "series"))
+sys.path.insert(0, str(ROOT / "packs" / "seedance-retrieval"))
 
 import compile_manifest  # noqa: E402
 import edit_check  # noqa: E402

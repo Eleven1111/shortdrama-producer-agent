@@ -1,6 +1,0 @@
-{
-  "meta": "CHB 角色跨场次密度占位文件",
-  "status": "empty_placeholder",
-  "note": "源提取未生成有效角色轨迹（top 为空）。实际跨集角色状态与出场追踪请使用 world-state.json + scripts/world_state_check.py。",
-  "top": {}
-}

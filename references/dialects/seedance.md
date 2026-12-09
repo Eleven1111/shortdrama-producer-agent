@@ -50,4 +50,5 @@
 ```bash
 python3 scripts/diagnose_prompt.py <prompt.txt> --strict --max-chars 5000
 python3 scripts/continuity_check.py <shots.md>   # 仅多条 prompt 短剧批次执行；单条多镜跳过
+python3 packs/seedance-retrieval/seedance_search.py "<scene keywords>" 3   # 可选检索真实片场范式
 ```

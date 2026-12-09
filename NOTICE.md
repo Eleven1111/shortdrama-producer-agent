@@ -11,9 +11,8 @@ documentation, and service behaviour remain the property of their respective own
 
 ## 数据来源
 
-`scripts/seedance_corpus.jsonl.gz`、`references/dialects/seedance.md`、
-`references/continuity-av-protocol.md`、`references/character_cards_visual.json`、
-`references/reference_registry.json`、`references/story_level/*` 中的统计结论与写法规律，
+`packs/seedance-retrieval/seedance_corpus.jsonl.gz`、`references/dialects/seedance.md`、
+`references/continuity-av-protocol.md`、`references/reference_registry.json` 中的统计结论与写法规律，
 来自对 Higgsfield 平台上两个**公开可访问**项目页面的资产采集与分析：
 
 | 项目 | 采集量 |
@@ -25,7 +24,7 @@ documentation, and service behaviour remain the property of their respective own
 
 ## 语料里究竟存了什么（v4.3 版权脱敏升级）
 
-自 v4.3 起，**`scripts/seedance_corpus.jsonl.gz` 已彻底剥离第三方原始 prompt 正文**（体量由 27.7 MB 降至约 103 KB），当前仅分发两类无版权争议的内容：
+自 v4.3 起，**`packs/seedance-retrieval/seedance_corpus.jsonl.gz` 已彻底剥离第三方原始 prompt 正文**（体量由 27.7 MB 降至约 103 KB），当前仅分发两类无版权争议的内容：
 
 - **派生结构指纹**（由公开页面 7,824 条资产的元数据汇总而来，仅保留 `scene_type`、`job_set_type`、平均字符/参考槽密度与分段计数，**不含任何原始故事、对白、歌词或角色专名**）；
 - **原创竖屏微短剧与商业短剧范式卡**（本项目原创中/英文 MIT 样板，覆盖豪门退婚、遗嘱悬疑、职场反杀、银发逆袭、出海法庭/晚宴、古装武侠、年代生活流与喜剧 Match Cut）。
@@ -40,7 +39,6 @@ documentation, and service behaviour remain the property of their respective own
 Agent 的运行规则明确禁止把源项目的故事、角色、道具或世界观设定搬进用户产出
 （见 `references/dialects/seedance.md` §3 的指纹禁令、`references/continuity-av-protocol.md`
 以及 `AGENTS.md` / `SKILL.md` 的 Boundaries）。
-`character_cards_visual.json` 是**写法教材，不是素材库**。
 
 ## 平台能力信息
 

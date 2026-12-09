@@ -6,6 +6,8 @@ import json, pathlib, subprocess, sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "packs" / "series"))
+sys.path.insert(0, str(ROOT / "packs" / "seedance-retrieval"))
 
 import script_lint  # noqa: E402
 import world_state_check  # noqa: E402
@@ -166,7 +168,7 @@ def test_cli_smoke_exit_codes(tmp_path: pathlib.Path):
     ws_file = tmp_path / "world-state.json"
     ws_file.write_text(json.dumps(_base_world_state(), ensure_ascii=False), encoding="utf-8")
     p2 = subprocess.run(
-        [sys.executable, str(ROOT / "scripts" / "world_state_check.py"), str(ws_file), "--strict"],
+        [sys.executable, str(ROOT / "packs" / "series" / "world_state_check.py"), str(ws_file), "--strict"],
         capture_output=True, text=True, check=False,
     )
     assert p2.returncode == 0, p2.stdout + p2.stderr
