@@ -1,9 +1,9 @@
 # shortdrama-producer-agent
 
-**模块化 AI 视频与短剧制片编译器（v5.0.0）** — 打通 **Stage 0–9 完整端到端制片闭环**：支持 `≤30s`/单镜快车道直出与 `>30s` 剧情/动画短片全链路制作；覆盖 **Stage 2 独立中文剧本（`script.md`）与读本会门禁**、**Stage 3 定妆三视图/试音/配乐圣经**、**Stage 4 `preflight.py` 确定性拦截与 5 秒零视频 GPU 动态分镜 `animatic.py`**、**Stage 5 两镜金丝雀试拍**、**Stage 7 电影级母带合成 `assemble.py`**、**Stage 8 实体聚类高清矩阵 `audit_pack.py` + 分级外科修复**、**Stage 9 SHA256 与资源停机放行**；公开仓 100% 离线零密钥，商业连载 / 港片工艺 / Seedance 检索按需收入 `packs/`。
+**模块化 AI 视频与短剧制片编译器（v5.1.0）** — 打通 **Stage 0–9 完整端到端制片闭环**：支持 `≤30s`/单镜快车道直出与 `>30s` 剧情/动画短片全链路制作；覆盖 **Stage 1–2 第一性原理真戏逻辑与台词引擎（`story-and-dialogue-craft.md` + 双盲预检 `prep_script_review.py`）**、**Stage 3 定妆三视图/试音/配乐圣经**、**Stage 4 `preflight.py` 确定性拦截与 5 秒零视频 GPU 动态分镜 `animatic.py`**、**Stage 5 两镜金丝雀试拍**、**Stage 7 电影级母带合成 `assemble.py`**、**Stage 8 实体聚类高清矩阵 `audit_pack.py` + 分级外科修复**、**Stage 9 SHA256 与资源停机放行**；公开仓 100% 离线零密钥，商业连载 / 港片工艺 / Seedance 检索按需收入 `packs/`。
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-5.0.0-blue.svg)](manifest.json)
+[![Version](https://img.shields.io/badge/version-5.1.0-blue.svg)](manifest.json)
 [![Corpus](https://img.shields.io/badge/corpus-1%2C076%20clean%20patterns-green.svg)](packs/seedance-retrieval/seedance_corpus.jsonl.gz)
 [![Dependencies](https://img.shields.io/badge/dependencies-python3%20stdlib%20%2B%20ffmpeg%2FPillow-brightgreen.svg)](scripts)
 [![CI](https://github.com/Eleven1111/shortdrama-producer-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/Eleven1111/shortdrama-producer-agent/actions/workflows/ci.yml)
@@ -17,7 +17,7 @@
 ### 核心能力
 
 1. **极薄单源路由内核（`SKILL.md` ≤ 90 行）与快车道分流**：`scripts/build_entrypoints.py` 从唯一真源同步生成 `SKILL.md` 与 `AGENTS.md`。`≤30s` 单镜或 `prompt-only` 走 1 步快车道；`>30s` 剧情/动画短片强制跑通 **Stage 0–9** 闭环（全权自治模式下自动派新鲜子代理执行神仙会、读本会、Animatic 盲审与 §5 独立审计，严禁跳过）。
-2. **Stage 2 独立中文剧本与前置 0-GPU 拦截**：`script.md` 与视频 Prompt 完全解耦；`scripts/script_lint.py` 精准解析加粗/列表/表格台词并阻断 `>50%` 旁白解说腔；`scripts/preflight.py` 在渲染前确定性拦截声线串戏、`pitch!=0`、跨版本 `v1/`/`v2/` 资产污染、日历算术矛盾、PPT 角标贴片、ASL 长镜死水（`≥10s & σ<0.6`）与推镜单调（`>25%`）；`scripts/animatic.py` 在 5 秒内本地合成零视频 GPU 动态分镜预览。
+2. **Stage 1–2 真戏逻辑、台词引擎与前置 0-GPU 拦截**：`references/story-and-dialogue-craft.md` 以 3–5 场真戏容量、尺度防火墙、四维逻辑蓝图与角色声口 IR 取代碎片化 PPT；`scripts/script_lint.py` 拦截 PPT 碎片场、过度屏幕 UI 标签与 `>50%` 旁白解说；`scripts/prep_script_review.py` 机械剥离视图 A（纯默片逻辑）与视图 B（纯台词耳检 `[Sx-Ly]` + 分角汇总）供独立子代理双盲推敲，并联动 `preflight.py --stage script --review` 校验 100% 覆盖放行；`scripts/animatic.py` 在 5 秒内本地合成零视频 GPU 动态分镜预览。
 3. **2026-12 主流视频模型方言对齐**：
    - **Gemini Omni 1.2 Flash / Google Flow**（默认主流后端，`3–15s` 默认、`3–10s` 首尾帧与续写、`16:9`/`9:16`、`omni_check.py`）
    - **Seedance 2.0 / 2.5**（中文/英文原生、`≤5,000` 字符硬预算、`diagnose_prompt.py --strict`、按需检索包 `packs/seedance-retrieval/`）
@@ -41,8 +41,9 @@ cd shortdrama-producer-agent
 常用 CLI 工具：
 
 ```bash
-# 1. Stage 2 独立剧本门禁与 Stage 4 渲染前总闸门
-python3 scripts/preflight.py script.md --stage script --mode drama
+# 1. Stage 2 双盲剧本推敲、脚本门禁与 Stage 4 渲染前总闸门
+python3 scripts/prep_script_review.py prep script.md --mode drama --out script_review_pack.md
+python3 scripts/preflight.py script.md --stage script --mode drama --review script_review.md --strict
 python3 scripts/compile_manifest.py shots.md --out-dir dist/demo --title "短剧样片"
 python3 scripts/preflight.py dist/demo/production_manifest.json --stage pre-render
 
@@ -71,7 +72,7 @@ python3 packs/series/world_state_check.py world-state.json --strict
 ```text
 shortdrama-producer-agent/
 ├── SKILL.md & AGENTS.md          # 单源自动生成的双入口（SKILL.md ≤ 90 行）
-├── manifest.json                 # 包元数据与全量依赖清单（v5.0.0）
+├── manifest.json                 # 包元数据与全量依赖清单（v5.1.0）
 ├── install.sh                    # 跨终端安装脚本（支持 --link / --update）
 ├── scripts/                      # preflight / animatic / assemble / audit_pack / 方言与剪辑门禁 / 清单编译器 / 双入口防腐校验
 ├── references/                   # 核心工艺卡（剧本读本会 / 视听双锁 / 导演调度 / 后期盲审）+ 4 份模型方言卡
@@ -88,7 +89,7 @@ shortdrama-producer-agent/
 
 ### Overview
 
-**shortdrama-producer-agent (v5.0.0)** is a 100% offline, zero-secret AI video and short-drama compiler implementing the full **Stage 0–9 production closed loop**: a 1-step **Fast Lane** for `≤30s` / `prompt-only` tasks, and full-cycle gating for `>30s` films — decoupled Chinese screenplays + table reads (`script_lint.py` / `preflight.py --stage script`), visual look-dev & voice audition locks (`voice_cast_check.py`), pre-render hard blockers + 5-second zero-video-GPU `animatic.py`, 2-shot motion pilots, cinema mastering (`assemble.py` with 20ms lip-span sync, Pillow breath cards/subs, BGM ducking/vacuums, loudness mastering, and `timeline_ledger.json`), entity-grouped HD blind-audit evidence packs (`audit_pack.py`), surgical repair loops, and SHA256 + teardown delivery gates (`preflight.py --stage deliver`).
+**shortdrama-producer-agent (v5.1.0)** is a 100% offline, zero-secret AI video and short-drama compiler implementing the full **Stage 0–9 production closed loop**: a 1-step **Fast Lane** for `≤30s` / `prompt-only` tasks, and full-cycle gating for `>30s` films — first-principles dramatic-scene & human-dialogue craft (`references/story-and-dialogue-craft.md`, `prep_script_review.py` dual-blind logic/ear review, `script_lint.py`, and `preflight.py --stage script --review`), visual look-dev & voice audition locks (`voice_cast_check.py`), pre-render hard blockers + 5-second zero-video-GPU `animatic.py`, 2-shot motion pilots, cinema mastering (`assemble.py` with 20ms lip-span sync, Pillow breath cards/subs, BGM ducking/vacuums, loudness mastering, and `timeline_ledger.json`), entity-grouped HD blind-audit evidence packs (`audit_pack.py`), surgical repair loops, and SHA256 + teardown delivery gates (`preflight.py --stage deliver`).
 
 - **80/20 Extensible Core + Opt-in `packs/`**: Extends `production_manifest.json` while keeping proven checkers (`omni_check.py`, `h3_check.py`, `compile_manifest.py`, `continuity_check.py`, `edit_check.py`, `rough_cut.py`), and isolates optional domain packs (`packs/series/`, `packs/hk-craft/`, `packs/seedance-retrieval/`). Archived `v4.6.0` assets remain recoverable at git tag `archive/v4.6.0-pre-slim`.
 - **Autonomy-Safe Quality Gates**: Under full-autonomy mode, concept symposiums, table reads, animatic checks, 2-shot pilots, and §5 blind audits are dispatched automatically to fresh subagents rather than skipped.

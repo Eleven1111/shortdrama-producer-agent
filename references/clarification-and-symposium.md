@@ -36,9 +36,12 @@
 - **全权自治模式自动子代理门禁（禁止因「不用请示我」跳过关卡）**：当用户给予全权授权直出成片（如「中间不用请示我」）时，Agent **仍必须**按 Stage 1–9 闭环自动派**新鲜子代理**完成以下关卡后方可推进，严禁私自免检：① **Stage 1 神仙会 + 盲读**（含捣蛋鬼）；② **Stage 2 独立剧本 `script.md` 与读本会**（30s 零背景复述 + 纯台词朗读去报幕/解说腔 + 砍无戏场，`script_lint.py` 0 ERROR 后锁定）；③ **Stage 3 美术三视图/道具母板 + 每角 1 句试音 + `flowmusic` 选曲核验**；④ **Stage 4 `animatic.mp4` 完整预演盲审**（`--skip-animatic` 显式跳过除外）；⑤ **Stage 5 2 镜金丝雀试拍 `0.5s` 抽帧校验**；⑥ **Stage 8 `audit_pack.py` + §5 对抗独立盲审**。
 - **真实新闻/案件改编红线**：凡 `>30s` 真实事件改编为「短剧」，**必须**先在 Stage 1–2 定死人物冲突与戏剧台词，剧情片旁白占比必须 **`≤50%`**（`script_lint.py` 硬阻断），严禁退化为“全程旁白念新闻稿”或“把新闻时间线拆成等长正面中景人物对白平铺”。
 
-### Stage 2：独立电影剧本（`script.md`）与读本会协议
-1. **注意力解耦铁律**：在任何英文视频 Prompt、景别、算秒数或 TTS 代码动笔前，必须先定稿纯中文 `script.md`（仅含：分场头、时间线锚点、可拍外显物理动作 `△`、逐句口语台词）。`preflight.py --stage script` 会硬阻断混入的 `Duration:` / `Aspect ratio:` / `<<<anchor>>>` / H3 字段。
-2. **读本会盲审清单**：派无上下文子代理先遮住剧情简介，只读 `script.md` 完成三项检验——① **30 秒复述**（能否讲清每一场为什么发生、核心人物动机）；② **纯台词朗读**（把所有台词连续读出声，删掉一切替观众复述剧情的报幕句、新闻播音腔与书面长句）；③ **Braintrust 砍场**（连续两拍无戏剧冲突推进则删除或并入动作转译）。通过后锁定 `script_locked`，下游分镜与配音禁止私自改词。
+### Stage 2：独立电影剧本（`script.md`）与双盲推敲协议
+1. **注意力解耦与尺度防火墙**：在任何英文视频 Prompt、景别、镜数预算或 TTS 代码动笔前，必须先按 `references/story-and-dialogue-craft.md` 定稿纯中文 `script.md`（仅含：3–5 场真正有博弈反转的戏剧场、时间线锚点、可拍外显动作 `△`、行动驱动的真人口语台词）。Stage 1–2 **严禁**引入总镜数或 `4–6s`/15 字限制；`preflight.py --stage script` 硬阻断混入的 `Duration:` / `Aspect ratio:` / `<<<anchor>>>` / H3 字段。
+2. **双盲预检与独立子代理审读（最多 1 轮全文 + 1 轮差异终审）**：
+   - 先运行 `python3 scripts/prep_script_review.py prep script.md --mode drama --out script_review_pack.md`（剥离出 **视图 A 纯画面默片** 与 **视图 B 纯台词 `[Sx-Ly]` + 分角声口汇总**，并执行 `script_lint.py` 结构与 UI 弹窗诊断）；
+   - 派新鲜无上下文独立子代理（严禁透传大纲或镜数/秒数限制）按 `references/story-and-dialogue-craft.md` §4 完成两遍审读：**第一遍（故事逻辑与真戏外科）**核查零背景理解、反降智理性、技术/物理机制、真戏 vs PPT 与观众认知曲线；**第二遍（台词“推敲”耳检官）**仅凭视图 B 拦截伪缩写、向观众汇报、复读画面与格言 VO（短靠**语境省略 + 行动意图**，绝不靠造书面伪缩写）；
+   - 审读报告须通过 `python3 scripts/prep_script_review.py verify script.md script_review.md --require-pass` 与 `python3 scripts/preflight.py script.md --stage script --review script_review.md --strict` 方可锁定 `script_locked`；下游 Stage 4 通过多镜切分（正反打 + L-Cut 反应镜）承接对话，严禁倒逼压缩台词。
 
 1. **摊牌（1 轮）**：复述已清楚项，仅列出 ≤3 条真正影响成片的未决轴（调性/结局/写实度/体裁承诺/单镜密度），技术轴永不进会。
 2. **开脑洞（1–2 轮）**：按异构席位（编剧 / 导演 / 制片人 / **捣蛋鬼** / 观众代言）各出一条互不参照的一句话方案——**不排序、不推荐**；捣蛋鬼必须提出真实前提质疑（对抗 AI 顺着说），否则重出。用户只需回编号或组合即可拍板。

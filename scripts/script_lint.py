@@ -70,6 +70,28 @@ EXPOSITION_DUMP_RE = re.compile(
     re.I,
 )
 
+# 4.5 General spoken-dialogue naturalness & structural gates (zero title-specific nouns)
+IN_SCENE_MONTH_RECAP_RE = re.compile(
+    r"(?:^|[，。！？；])\s*(?:(?:[一二三四五六七八九十]|1[0-2]|[1-9])月|去年[一二三四五六七八九十\d]+月)"
+    r"[^，。！？；你我他她咱那这的]{0,4}(?:合同|名单|代码|报告|面试|转账|签约|录像|邮件|文件|漏洞|事故|泄露|泄密|出事|带毒|被盗|篡改|动手)"
+    r"|(?:前情提要|复盘一下|总结一下)"
+)
+
+BULLETIN_TELEGRAPH_RE = re.compile(
+    r"(?:全员|全体|全面|全线|全网)(?:换|配|停|清|查|升|撤|封|重)[^，。！？；]{1,10}(?:配|换|装|查|锁|清|修|置)"
+    r"|(?:^|[，。！？；])\s*[\u4e00-\u9fff]{2}(?:带毒|外泄|被盗|失守|归零|就绪|落网|收网|泄密|曝光|完毕)(?:[，。！？；]|$)"
+)
+
+SCENE_HEADING_RE = re.compile(
+    r"^#{2,4}\s+.*(?:序幕|尾声|第[一二三四五六七八九十\d]+[场幕]|Scene\s+\d+|SC\s*\d+)",
+    re.I,
+)
+TRANSITION_CARD_RE = re.compile(r"^#{2,4}\s*转场卡\s*[:：]?\s*(.+?)\s*$")
+SLUGLINE_RE = re.compile(r"^(?:内景|外景|内外景|INT\.|EXT\.)(?:\s*[·•\-—:]|\s+).+$", re.I)
+INLINE_CODE_RE = re.compile(r"`([^`\n]{2,48})`")
+UI_ANCHOR_HINT_RE = re.compile(r"(?:[A-Z]{2,}|[_+]|(?:\.(?:zip|pdf|png|jpg|json|log|exe|sh))\b|通道|追踪|弹窗|通知|警报|状态|审批)")
+NON_UI_CODE_RE = re.compile(r"^(?:\d{1,2}:\d{2}(?::\d{2})?|\d{4}-\d{2}-\d{2}(?:\s+\d{1,2}:\d{2})?|\$[\d.,]+[BMK]?)$", re.I)
+
 SHOT_SIZE_RE = re.compile(
     r"(大远景|远景|全景|中全景|中景|中近景|近景|大特写|特写|过肩|插入镜|\b(?:EWS|ELS|WS|LS|MWS|MS|MCU|CU|ECU|OTS|INSERT)\b)",
     re.I,
@@ -106,6 +128,7 @@ META_PREFIXES = {
     "音效", "配乐", "备注", "镜号", "时长", "画幅", "景别", "机位", "运镜",
     "画面", "动作", "构图", "灯光", "提示词", "角色", "台词", "对白", "场次",
     "主题", "前提", "结局", "转场", "衔接", "状态", "声音", "字幕",
+    "体裁", "时间线", "时间线基准", "声线角色", "声线角色表", "格式", "风格",
     "duration", "aspect", "ratio", "aspect ratio", "scale", "camera", "prompt",
     "note", "sfx", "bgm", "shot", "scene", "id", "speaker", "text", "line",
     "refs", "start state", "end state", "transition", "edit", "drama", "sound_bed",
@@ -117,11 +140,125 @@ def _strip_md_inline(s: str) -> str:
     return re.sub(r"[*_`]+", "", s).strip()
 
 
-def _extract_dialogue_entries(text: str) -> list[tuple[str, str, str]]:
-    """Extract (speaker, stage_tag, utterance) triples from screenplay/Markdown text."""
-    results: list[tuple[str, str, str]] = []
+def _parse_table_dialogue_row(
+    line: str, table_spk_col: int | None, table_utt_col: int | None
+) -> tuple[list[tuple[str, str, str]], int | None, int | None]:
+    """Parse one Markdown table row into dialogue entries and updated column indices."""
+    if TABLE_SEP_RE.match(line):
+        return [], table_spk_col, table_utt_col
+    cells_raw = [c.strip() for c in line.strip("|").split("|")]
+    cells = [_strip_md_inline(c) for c in cells_raw]
+    lowered = [c.lower() for c in cells]
+    if any(c in {"角色", "speaker", "character", "人物", "说话人"} for c in lowered) and any(
+        c in {"台词", "对白", "dialogue", "utterance", "line", "text", "内容"} for c in lowered
+    ):
+        spk_col = next(
+            i for i, c in enumerate(lowered)
+            if c in {"角色", "speaker", "character", "人物", "说话人"}
+        )
+        utt_col = next(
+            i for i, c in enumerate(lowered)
+            if c in {"台词", "对白", "dialogue", "utterance", "line", "text", "内容"}
+        )
+        return [], spk_col, utt_col
+
+    embedded_hits: list[tuple[str, str, str]] = []
+    for cell_r in cells_raw:
+        for sub in re.split(r"<br\s*/?>", cell_r, flags=re.I):
+            m_sub = DIALOGUE_LINE_RE.match(sub.strip())
+            if not m_sub:
+                continue
+            sp_s = _strip_md_inline(m_sub.group("speaker"))
+            tg_s = _strip_md_inline(m_sub.group("tag") or "")
+            if not sp_s or sp_s.lower() in META_PREFIXES:
+                continue
+            ut_s = QUOTE_STRIP_RE.sub("", re.sub(r"[🎣📺].*$", "", m_sub.group("utterance").strip()).strip()).strip()
+            ut_s = re.sub(r"[（(]\d+\s*字[）)]$", "", ut_s).strip()
+            if ut_s:
+                embedded_hits.append((sp_s, tg_s, QUOTE_STRIP_RE.sub("", ut_s).strip()))
+    if embedded_hits:
+        return embedded_hits, table_spk_col, table_utt_col
+
+    if table_spk_col is not None and table_utt_col is not None:
+        if max(table_spk_col, table_utt_col) < len(cells):
+            raw_spk = cells[table_spk_col]
+            utt_cell = cells[table_utt_col]
+        else:
+            return [], table_spk_col, table_utt_col
+    elif len(cells) >= 2:
+        utt_idx = next((i for i, c in enumerate(cells) if QUOTED_TEXT_RE.search(c)), None)
+        if utt_idx is None or utt_idx == 0:
+            return [], table_spk_col, table_utt_col
+        raw_spk = cells[utt_idx - 1]
+        if len(raw_spk) > 20 or re.match(r"^(?:\d+(?:\.\d+)?[-–~]?\d*(?:\.\d+)?s?|shot_?\d+)$", raw_spk, re.I):
+            raw_spk = cells[utt_idx - 2] if utt_idx >= 2 else ""
+        utt_cell = cells[utt_idx]
+    else:
+        return [], table_spk_col, table_utt_col
+
+    if not raw_spk or not utt_cell or utt_cell in {"—", "-", "无", "None", "(none)"}:
+        return [], table_spk_col, table_utt_col
+    m_sp = re.match(r"^([\u4e00-\u9fffA-Za-z0-9_ ·]{1,16}?)(?:\s*[（(]([^）)]+)[）)])?$", raw_spk)
+    if not m_sp:
+        return [], table_spk_col, table_utt_col
+    speaker = m_sp.group(1).strip()
+    tag = (m_sp.group(2) or "").strip()
+    if speaker.lower() in META_PREFIXES:
+        return [], table_spk_col, table_utt_col
+    utt = QUOTE_STRIP_RE.sub("", re.sub(r"[🎣📺].*$", "", utt_cell).strip()).strip()
+    return ([(speaker, tag, utt)] if utt else []), table_spk_col, table_utt_col
+
+
+def _extract_ui_popups(line: str) -> list[str]:
+    hits: list[str] = []
+    for m in INLINE_CODE_RE.finditer(line):
+        tok = m.group(1).strip()
+        if not tok or NON_UI_CODE_RE.match(tok):
+            continue
+        if UI_ANCHOR_HINT_RE.search(tok):
+            hits.append(tok)
+    return hits
+
+
+def extract_scenes(text: str) -> list[dict]:
+    """Segment a Markdown screenplay into dramatic scenes with actions, dialogue, and UI popups."""
+    scenes: list[dict] = []
+    cur: dict | None = None
+    pending_transition = ""
+    act_heading = ""
     table_spk_col: int | None = None
     table_utt_col: int | None = None
+
+    def _start_scene(title: str, slugline: str = "") -> dict:
+        nonlocal pending_transition
+        sc = {
+            "id": f"S{len(scenes) + 1}",
+            "title": title.strip(),
+            "slugline": slugline.strip(),
+            "transition_before": pending_transition,
+            "actions": [],
+            "dialogue": [],
+            "ui_popups": [],
+            "in_scene_speakers": [],
+            "in_scene_lines": 0,
+        }
+        pending_transition = ""
+        scenes.append(sc)
+        return sc
+
+    def _append_dialogue(entries: list[tuple[str, str, str]]) -> None:
+        nonlocal cur
+        if not entries:
+            return
+        if cur is None:
+            cur = _start_scene("(未分场)")
+        for spk, tag, utt in entries:
+            is_vo = bool(NARRATION_SPEAKER_RE.search(f"{spk} {tag}"))
+            cur["dialogue"].append((spk, tag, utt, is_vo))
+            if not is_vo:
+                cur["in_scene_lines"] += 1
+                if spk not in cur["in_scene_speakers"]:
+                    cur["in_scene_speakers"].append(spk)
 
     for raw in text.splitlines():
         line = raw.strip()
@@ -130,90 +267,75 @@ def _extract_dialogue_entries(text: str) -> list[tuple[str, str, str]]:
             table_utt_col = None
             continue
 
-        # Markdown table parsing
-        if "|" in line and (line.startswith("|") or line.count("|") >= 2):
-            if TABLE_SEP_RE.match(line):
-                continue
-            cells_raw = [c.strip() for c in line.strip("|").split("|")]
-            cells = [_strip_md_inline(c) for c in cells_raw]
-            lowered = [c.lower() for c in cells]
-            if any(c in {"角色", "speaker", "character", "人物", "说话人"} for c in lowered) and any(
-                c in {"台词", "对白", "dialogue", "utterance", "line", "text", "内容"} for c in lowered
-            ):
-                table_spk_col = next(
-                    i for i, c in enumerate(lowered)
-                    if c in {"角色", "speaker", "character", "人物", "说话人"}
-                )
-                table_utt_col = next(
-                    i for i, c in enumerate(lowered)
-                    if c in {"台词", "对白", "dialogue", "utterance", "line", "text", "内容"}
-                )
-                continue
-            # Also extract embedded `**Speaker**："..."` segments inside multi-line `<br>` table cells
-            embedded_hits: list[tuple[str, str, str]] = []
-            for cell_r in cells_raw:
-                for sub in re.split(r"<br\s*/?>", cell_r, flags=re.I):
-                    m_sub = DIALOGUE_LINE_RE.match(sub.strip())
-                    if not m_sub:
-                        continue
-                    sp_s = _strip_md_inline(m_sub.group("speaker"))
-                    tg_s = _strip_md_inline(m_sub.group("tag") or "")
-                    if not sp_s or sp_s.lower() in META_PREFIXES:
-                        continue
-                    ut_s = QUOTE_STRIP_RE.sub("", re.sub(r"[🎣📺].*$", "", m_sub.group("utterance").strip()).strip()).strip()
-                    ut_s = re.sub(r"[（(]\d+\s*字[）)]$", "", ut_s).strip()
-                    if ut_s:
-                        embedded_hits.append((sp_s, tg_s, QUOTE_STRIP_RE.sub("", ut_s).strip()))
-            if embedded_hits:
-                results.extend(embedded_hits)
-                continue
-            if table_spk_col is not None and table_utt_col is not None:
-                if max(table_spk_col, table_utt_col) < len(cells):
-                    raw_spk = cells[table_spk_col]
-                    utt_cell = cells[table_utt_col]
-                else:
-                    continue
-            elif len(cells) >= 2:
-                # Headerless table: require explicit quoted speech or VO tag to avoid shotlist false-positives
-                utt_idx = next((i for i, c in enumerate(cells) if QUOTED_TEXT_RE.search(c)), None)
-                if utt_idx is None or utt_idx == 0:
-                    continue
-                raw_spk = cells[utt_idx - 1]
-                if len(raw_spk) > 20 or re.match(r"^(?:\d+(?:\.\d+)?[-–~]?\d*(?:\.\d+)?s?|shot_?\d+)$", raw_spk, re.I):
-                    raw_spk = cells[utt_idx - 2] if utt_idx >= 2 else ""
-                utt_cell = cells[utt_idx]
-            else:
-                continue
-
-            if not raw_spk or not utt_cell or utt_cell in {"—", "-", "无", "None", "(none)"}:
-                continue
-            m_sp = re.match(r"^([\u4e00-\u9fffA-Za-z0-9_ ·]{1,16}?)(?:\s*[（(]([^）)]+)[）)])?$", raw_spk)
-            if not m_sp:
-                continue
-            speaker = m_sp.group(1).strip()
-            tag = (m_sp.group(2) or "").strip()
-            if speaker.lower() in META_PREFIXES:
-                continue
-            utt = QUOTE_STRIP_RE.sub("", re.sub(r"[🎣📺].*$", "", utt_cell).strip()).strip()
-            if utt:
-                results.append((speaker, tag, utt))
+        m_tr = TRANSITION_CARD_RE.match(line)
+        if m_tr:
+            pending_transition = _strip_md_inline(m_tr.group(1))
+            table_spk_col = table_utt_col = None
             continue
 
-        table_spk_col = None
-        table_utt_col = None
+        if SCENE_HEADING_RE.match(line):
+            heading = _strip_md_inline(re.sub(r"^#+\s*", "", line))
+            act_heading = heading
+            if cur is None or cur["slugline"] or cur["actions"] or cur["dialogue"]:
+                cur = _start_scene(heading)
+            else:
+                cur["title"] = heading
+            table_spk_col = table_utt_col = None
+            continue
+
+        if SLUGLINE_RE.match(line):
+            if cur is not None and not cur["slugline"] and not cur["actions"] and not cur["dialogue"]:
+                cur["slugline"] = line
+            else:
+                title = f"{act_heading} · {line}" if act_heading and act_heading not in line else line
+                cur = _start_scene(title, slugline=line)
+            table_spk_col = table_utt_col = None
+            continue
+
+        if line == "---" or re.match(r"^#\s+", line):
+            table_spk_col = table_utt_col = None
+            continue
+
+        if cur is None and line.startswith(">") and "|" in line and not line.lstrip("> ").startswith("|"):
+            table_spk_col = table_utt_col = None
+            continue
+
+        if "|" in line and (line.startswith("|") or line.count("|") >= 2):
+            row_entries, table_spk_col, table_utt_col = _parse_table_dialogue_row(
+                line, table_spk_col, table_utt_col
+            )
+            _append_dialogue(row_entries)
+            continue
+
+        table_spk_col = table_utt_col = None
 
         m = DIALOGUE_LINE_RE.match(line)
-        if not m:
-            continue
-        speaker = _strip_md_inline(m.group("speaker"))
-        tag = _strip_md_inline(m.group("tag") or "")
-        if not speaker or speaker.lower() in META_PREFIXES:
-            continue
-        utt = QUOTE_STRIP_RE.sub("", m.group("utterance").strip())
-        utt = re.sub(r"[🎣📺].*$", "", utt).strip()
-        if utt:
-            results.append((speaker, tag, utt))
-    return results
+        if m:
+            speaker = _strip_md_inline(m.group("speaker"))
+            tag = _strip_md_inline(m.group("tag") or "")
+            if speaker and speaker.lower() not in META_PREFIXES:
+                utt = QUOTE_STRIP_RE.sub("", m.group("utterance").strip())
+                utt = re.sub(r"[🎣📺].*$", "", utt).strip()
+                if utt:
+                    _append_dialogue([(speaker, tag, utt)])
+                    continue
+
+        if line.startswith("△") or (cur is not None and not line.startswith(">") and not line.startswith("#")):
+            if cur is None:
+                cur = _start_scene("(未分场)")
+            cur["actions"].append(line)
+            cur["ui_popups"].extend(_extract_ui_popups(line))
+
+    return [s for s in scenes if s["slugline"] or s["actions"] or s["dialogue"]]
+
+
+def _extract_dialogue_entries(text: str) -> list[tuple[str, str, str]]:
+    """Extract (speaker, stage_tag, utterance) triples from screenplay/Markdown text."""
+    return [
+        (spk, tag, utt)
+        for sc in extract_scenes(text)
+        for spk, tag, utt, _ in sc["dialogue"]
+    ]
 
 
 def extract_dialogue_lines(text: str) -> list[tuple[str, str]]:
@@ -285,15 +407,54 @@ def lint_script(text: str, *, mode: str = "generic") -> dict:
             f"命中报幕式案情摘要对白（`{uniq}`）—— 改为生活化电影口语与潜台词，禁让角色替旁白复述设定"
         )
 
-    # 4. Dialogue, narration ratio & microdrama metrics
-    entries = _extract_dialogue_entries(text)
-    dlg_lines = [(spk, utt) for spk, _, utt in entries]
+    # 4. Scene structure, UI crutches, dialogue & narration ratio
+    scenes = extract_scenes(text)
+    scene_count = len(scenes)
+    interactive_scene_count = sum(
+        1 for sc in scenes if sc["in_scene_lines"] >= 2 and len(sc["in_scene_speakers"]) >= 2
+    )
+    low_interaction_scenes = scene_count - interactive_scene_count
+    ppt_scene_ratio = round(low_interaction_scenes / scene_count, 3) if scene_count else 0.0
+    ui_popup_count = sum(len(sc["ui_popups"]) for sc in scenes)
+
+    if mode == "drama" and scene_count >= 5 and ppt_scene_ratio >= 0.70:
+        warnings.append(
+            f"疑似 PPT 节点式碎片结构（{low_interaction_scenes}/{scene_count} 场缺少多回合对手戏）"
+            "—— 合并过场为 3–5 场真正有冲突反转的戏剧场，禁止 1 镜 = 1 案情摘要"
+        )
+    if mode == "drama" and ui_popup_count > 5:
+        warnings.append(
+            f"过度依赖屏幕/文档 UI 标签推进剧情（检测到 {ui_popup_count} 处，建议 ≤5 处）"
+            "—— 改用人物行动、道具状态与潜台词承载因果"
+        )
+
+    entries = [
+        (spk, tag, utt, is_vo)
+        for sc in scenes
+        for spk, tag, utt, is_vo in sc["dialogue"]
+    ]
+    dlg_lines = [(spk, utt) for spk, _, utt, _ in entries]
     total_cjk_dlg = sum(len(CJK_RE.findall(u)) for _, u in dlg_lines)
     narration_cjk_chars = sum(
         len(CJK_RE.findall(utt))
-        for spk, tag, utt in entries
-        if NARRATION_SPEAKER_RE.search(f"{spk} {tag}")
+        for _, _, utt, is_vo in entries
+        if is_vo
     )
+
+    telegraph_hits: list[str] = []
+    for _, _, utt, is_vo in entries:
+        if not is_vo:
+            for m_mr in IN_SCENE_MONTH_RECAP_RE.finditer(utt):
+                telegraph_hits.append(m_mr.group(0).strip("，。！？； "))
+        for m_bt in BULLETIN_TELEGRAPH_RE.finditer(utt):
+            telegraph_hits.append(m_bt.group(0).strip("，。！？； "))
+
+    if telegraph_hits:
+        uniq = " / ".join(dict.fromkeys(telegraph_hits[:5]))
+        warnings.append(
+            f"命中压缩电报体/报月份案情摘要对白（`{uniq}`）—— 禁止生造缩略词或让角色替编剧复盘，改写为真人口语对话"
+        )
+
     narration_ratio = round(narration_cjk_chars / total_cjk_dlg, 3) if total_cjk_dlg else 0.0
     if total_cjk_dlg >= 40 and narration_ratio > 0.50:
         errors.append(
@@ -335,10 +496,15 @@ def lint_script(text: str, *, mode: str = "generic") -> dict:
         "errors": errors,
         "warnings": warnings,
         "metrics": {
+            "scene_count": scene_count,
+            "interactive_scene_count": interactive_scene_count,
+            "ppt_scene_ratio": ppt_scene_ratio,
+            "ui_popup_count": ui_popup_count,
             "dialogue_lines": len(dlg_lines),
             "dialogue_cjk_chars": total_cjk_dlg,
             "narration_cjk_chars": narration_cjk_chars,
             "narration_ratio": narration_ratio,
+            "telegraph_hits": len(telegraph_hits),
             "over_15_char_sentences": len(long_sentences),
             "shot_sizes_found": shot_sizes,
             "has_tail_cliffhanger": has_cliffhanger,

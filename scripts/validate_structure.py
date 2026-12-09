@@ -28,6 +28,7 @@ REQUIRED_PHRASES = {
     'SKILL.md': [
         (r'references/clarification-and-symposium\.md', '意图分流、神仙会与全权自动子代理契约'),
         (r'references/narrative-blueprints\.md', '分体裁剧作蓝图'),
+        (r'references/story-and-dialogue-craft\.md', '故事逻辑与电影台词第一性原理工艺卡'),
         (r'references/cinematography-and-blocking\.md', '导演摄影调度卡'),
         (r'references/continuity-av-protocol\.md', '视觉+声纹双锁协议'),
         (r'references/dialects/seedance\.md', 'Seedance 方言卡'),
@@ -35,6 +36,7 @@ REQUIRED_PHRASES = {
         (r'references/dialects/minimax-h3\.md', 'MiniMax H3 方言卡'),
         (r'references/dialects/other-models\.md', '跨模型方言卡'),
         (r'scripts/preflight\.py', '三阶段前置与交付放行门禁'),
+        (r'scripts/prep_script_review\.py', 'Stage 2 双盲剧本审读预检与覆盖校验器'),
         (r'scripts/animatic\.py', '零视频 GPU 动态分镜预演器'),
         (r'scripts/assemble\.py', '电影级本地母带合成器'),
         (r'scripts/audit_pack\.py', '对抗式独立盲审证据包生成器'),
@@ -84,6 +86,13 @@ REQUIRED_PHRASES = {
         (r'Story & Subtext Gate', '纯叙事与潜台词前置门禁'),
         (r'Zero-Context Viewer Test', '零背景盲读测试'),
     ],
+    'references/story-and-dialogue-craft.md': [
+        (r'尺度防火墙', 'Stage 1–2 与 Stage 4 尺度防火墙'),
+        (r'观众认知曲线', '观众认知曲线与结局反转审计'),
+        (r'台词即行动', '台词即行动 IR 落笔法'),
+        (r'prep_script_review\.py', '双盲推敲预检工具契约'),
+        (r'Scene-to-Shot', 'Stage 2 到 Stage 4 多镜桥接律'),
+    ],
     'references/cinematography-and-blocking.md': [
         (r'Unified Dramatic Unit', 'AI 戏剧单元切镜律'),
         (r'Elide Transit', 'AI 运动物理剪辑省略律'),
@@ -117,6 +126,7 @@ BACKTICK_PATH_RE = re.compile(r'`((?:references|scripts|packs|docs)/[A-Za-z0-9_.
 BARE_MD_RE = re.compile(r'`([a-z0-9_-]+\.md)`')
 ALLOWED_BARE_MD = {
     'shots.md', 'ep.md', 'outline.md', 'script.md', 'blind_audit_prompt.md',
+    'script_review.md', 'script_review_pack.md',
 }
 
 

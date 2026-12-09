@@ -25,6 +25,7 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
 import edit_check  # noqa: E402
+import prep_script_review  # noqa: E402
 import script_lint  # noqa: E402
 import voice_cast_check  # noqa: E402
 
@@ -145,11 +146,13 @@ def check_script_stage(
     mode: str = "drama",
     silent_film: bool = False,
     manifest: dict | None = None,
+    review_text: str | None = None,
 ) -> dict:
     """Validate Stage 2 independent screenplay (script.md)."""
     lint_res = script_lint.lint_script(script_text, mode=mode)
     errors = list(lint_res["errors"])
     warnings = list(lint_res["warnings"])
+    metrics = dict(lint_res["metrics"])
 
     for label, pat in PROMPT_LEAK_PATTERNS:
         if pat.search(script_text):
@@ -163,11 +166,17 @@ def check_script_stage(
     if manifest and isinstance(manifest.get("timeline_anchors"), list):
         errors.extend(check_calendar_anchors(manifest["timeline_anchors"]))
 
+    if review_text is not None:
+        r_res = prep_script_review.verify_review(script_text, review_text, require_pass=True)
+        errors.extend(r_res["errors"])
+        warnings.extend(r_res["warnings"])
+        metrics["review_verification"] = r_res["metrics"]
+
     return {
         "stage": "script",
         "errors": errors,
         "warnings": warnings,
-        "metrics": lint_res["metrics"],
+        "metrics": metrics,
     }
 
 
@@ -493,6 +502,7 @@ def main() -> int:
     ap.add_argument("target", nargs="?", help="输入路径（script.md / production_manifest.json / final.mp4）")
     ap.add_argument("--stage", required=True, choices=["script", "pre-render", "deliver"])
     ap.add_argument("--script", help="显式指定 script.md 路径")
+    ap.add_argument("--review", help="script 阶段独立双盲推敲审读报告路径（校验 100% 逐句覆盖 + PASS + 0 阻断）")
     ap.add_argument("--manifest", help="显式指定 production_manifest.json 路径")
     ap.add_argument("--video", help="deliver 阶段待交付 .mp4 路径")
     ap.add_argument("--verdict", help="deliver 阶段独立审片 audit_verdict.json 路径")
@@ -517,7 +527,18 @@ def main() -> int:
             print("[ERROR] --stage script 需提供剧本文件路径", file=sys.stderr)
             return 1
         txt = pathlib.Path(sp).read_text(encoding="utf-8", errors="replace")
-        res = check_script_stage(txt, mode=args.mode, silent_film=args.silent_film, manifest=manifest_data)
+        review_txt = (
+            pathlib.Path(args.review).read_text(encoding="utf-8", errors="replace")
+            if args.review
+            else None
+        )
+        res = check_script_stage(
+            txt,
+            mode=args.mode,
+            silent_film=args.silent_film,
+            manifest=manifest_data,
+            review_text=review_txt,
+        )
     elif args.stage == "pre-render":
         mp_raw = args.manifest or args.target
         if not mp_raw:

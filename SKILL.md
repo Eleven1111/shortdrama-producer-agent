@@ -1,18 +1,18 @@
 ---
 name: shortdrama-producer
-description: "AI 短剧与视频制片编译器（v5.0.0）：Stage 0–9 完整端到端制片闭环（≤30s 快车道直出、Stage 2 独立中文剧本与读本会门禁、Stage 3 定妆/试音/配乐、Stage 4 preflight + 5s animatic 动态预演、Stage 5 2 镜金丝雀试拍、Stage 7 assemble.py 母带合成、Stage 8 audit_pack.py 实体聚类对抗盲审与分级修复、Stage 9 SHA256 与停机放行）。"
+description: "AI 短剧与视频制片编译器（v5.1.0）：Stage 0–9 完整端到端制片闭环（≤30s 快车道直出、Stage 1–2 第一性原理真戏逻辑与台词引擎 + 双盲预检门禁、Stage 3 定妆/试音/配乐、Stage 4 preflight + 5s animatic 动态预演、Stage 5 2 镜金丝雀试拍、Stage 7 assemble.py 母带合成、Stage 8 audit_pack.py 实体聚类对抗盲审与分级修复、Stage 9 SHA256 与停机放行）。"
 license: MIT
 user-invocable: true
 tags: [seedance, gemini-omni, minimax-h3, google-flow, video-prompt, short-drama, workflow, compiler, voice-lock]
 metadata:
-  version: "5.0.0"
+  version: "5.1.0"
   copyright: "Copyright (c) 2026 Eleven1111"
   author:
     name: "Eleven1111"
     github: "https://github.com/Eleven1111"
 ---
 
-# shortdrama-producer (v5.0.0)
+# shortdrama-producer (v5.1.0)
 
 > 由 `scripts/build_entrypoints.py` 单源生成。**按需加载原则**：每次任务只读取命中的体裁/工艺卡与目标引擎方言卡，禁止全量通读 `references/` 或 `packs/`。
 
@@ -23,9 +23,9 @@ Turn an idea, meme (`adapt`), or story concept into production-ready scripts, co
 
 ## Stage 0–9 Full Production Closed Loop (`>30s` Drama / Animation)
 1. **Stage 0 · Intake & Anchor** (`references/clarification-and-symposium.md`): Lock deliverable mode (`full-direction`, `prompt-only`, `script-only`, `diagnosis-only`, `revision`, `adapt`), medium, ratio, autonomy mode, and default backend (**Google Flow / Gemini Omni 1.2 Flash** by default; use MiniMax H3 only on explicit need).
-2. **Stage 1 · Concept & Step 1A Pure Narrative Gate** (`references/narrative-blueprints.md`): Lightweight symposium (with Devil's Advocate) → zero-camera-jargon prose passing zero-context blind read.
+2. **Stage 1 · Concept & Story Logic Blueprint** (`references/narrative-blueprints.md`, `references/story-and-dialogue-craft.md`): Lightweight symposium (with Devil's Advocate) → 3–5 real dramatic scenes (NEVER 12–16 PPT shots), 4-axis logic/rationality/UI-budget/info-curve blueprint, and zero-camera-jargon prose passing zero-context blind read.
    - Load ONLY matching genre pack: Commercial 60–100 ep microdrama → `packs/series/series-microdrama-protocol.md` (`packs/series/world_state_check.py`) · Animation/emotional/thriller → `references/animation-and-emotional-short.md` · HK suspense/action craft → `packs/hk-craft/craft_hk_dramaturgy.md` & `packs/hk-craft/craft_hk_kinetic_editing.md`.
-3. **Stage 2 · Decoupled Screenplay & Table Read (`script.md`)**: Write pure Chinese scenes/actions/dialogue/timeline anchors (**zero video-prompt specs or `<<<anchor>>>`**). Run `python3 scripts/script_lint.py script.md --mode drama` & `python3 scripts/preflight.py script.md --stage script` (`>50%` narration in drama = ERROR), plus fresh subagent **Table Read** (30s blind retell + aloud dialogue purge + Braintrust scene cut) → lock `script_locked`.
+3. **Stage 2 · Decoupled Screenplay & Dual-Blind Review (`script.md`)**: Lock Stage 2A Voice Bible & Scene Contracts (Scale Firewall: zero shot/4–6s/15-char caps in Stage 1–2), write pure Chinese action/dialogue (`references/story-and-dialogue-craft.md`). Run `python3 scripts/script_lint.py script.md --mode drama` & `python3 scripts/prep_script_review.py prep script.md --mode drama --out script_review_pack.md`, dispatch fresh subagent for View-A Logic + View-B Dialogue-Ear review → `script_review.md` (max 1 full + 1 diff), then lock via `python3 scripts/preflight.py script.md --stage script --review script_review.md --strict`.
 4. **Stage 3 · Look-Dev & Audio Bible (`references/continuity-av-protocol.md`)**: Lock 3-panel `_vN` character sheets, Asset SSOT master prop/location plates (never mix `v1/` into `v2/`), 1 aesthetic hero frame, 1-line TTS audition per character (unique `voice_id`, `pitch=0`, fixed `emotion`), voice plan, and `flowmusic` score (zero synthetic sine BGM).
 5. **Stage 4 · Shotlist, Compile, `preflight` & 5s Animatic (`references/cinematography-and-blocking.md`)**:
    - Target dialect card (load ONE): `references/dialects/gemini-omni.md` (`3–15s`, Flow black-bar & safety words) · `references/dialects/minimax-h3.md` (`5–15s`, `<d>[Language]` + `(S1)`) · `references/dialects/seedance.md` (`≤5,000` chars; optional `packs/seedance-retrieval/seedance_search.py`) · `references/dialects/other-models.md`.
