@@ -1,10 +1,15 @@
 # shortdrama-producer-agent
 
-**把一个点子变成电影级 AI 短剧/短片的端到端制片工具（v5.4.0）**
+**给 AI 装上一套完整剧组：把一个点子变成电影级 AI 短剧与短片（v5.4.0）**
 
-做 AI 短剧最头疼的从来不是“生成一条好看的 5 秒视频”，而是把它拼成一部**能看进去的完整作品**——角色跨镜换脸、同一人每镜变声、台词像 PPT 朗诵、配乐盖过人声、剪完才发现前后穿帮、重抽几轮烧光额度。
+用 AI 生成一条好看的 5 秒视频已经不难，但要把它做成一部**真正能看进去的短片或短剧**，几乎所有人都会踩进同一批坑：
+- **换脸与穿帮**：同一个角色切个镜头就换了人，手里拿的道具下一秒凭空消失；
+- **串戏与变声**：同一角色每镜音色乱飘，甚至不同角色听起来像同一个人；
+- **剧本像 PPT 朗诵**：全是旁白解说和空洞形容词，画面演不出来；
+- **声音粗糙**：一首 BGM 从头循环到尾盖过对白，音效慢半拍，手机外放发闷或破音；
+- **盲抽烧额度**：不看节奏直接全片开渲，剪完才发现节奏拖沓或动作崩坏，返工烧光算力。
 
-`shortdrama-producer-agent` 把真实剧组的制片流程拆成 **Stage 0–9 闭环**，用纯本地零密钥的 Python 脚本和 FFmpeg 把关每一步：**30 秒以内的单镜直接走快车道一步出片；超过 30 秒的完整短片，从剧本、定妆试音、分镜点乐、零 GPU 预演、小样试拍到电影级混音与独立审片全链路跑通。**
+`shortdrama-producer-agent` 是一套安装在 AI 助手（Claude Code / Codex / Antigravity / WorkBuddy 等）里的**端到端短剧制片工作流 + 本地自动化质检工具箱**。你只需要给它一个想法、一个梗或一段故事，它会像真实剧组一样，按 **Stage 0–9 完整闭环**自动完成剧本打磨、角色定妆、声线锁定、配乐点乐、分镜预演、试拍止损、精剪混音与独立审片，把成品稳稳交到你手里。
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Version](https://img.shields.io/badge/version-5.4.0-blue.svg)](manifest.json)
@@ -18,75 +23,121 @@
 
 ## 中文
 
-### v5.4.0 更新了什么
+### 这个项目适合谁？
 
-这次升级重点补齐了 AI 短片最容易露怯的**配乐与电影级混音**环节（全部零第三方依赖，纯 Python 标准库 + FFmpeg）：
-
-- **告别“一首 BGM 循环铺到底”**：支持按剧情转折把全片拆成多段配乐（`audio_spotting.cues`），每段独立控制音量和淡入淡出，高潮前留出带防咔哒微斜坡的静音空拍。
-- **音效卡点不再慢半拍**：新增独立点位音效（`audio_spotting.sfx_cues`），自动按声音的感知峰值提前落点（`起音 = 画面撞击点 - 起音爬坡时长`），关门、落锁、重击严丝合缝。
-- **对白清楚、音乐不打架**：把原来生硬的瞬间压低音量，改为前瞻 `0.20s` 平滑下压 + 句尾 `0.30s` 平滑回弹，并自动清理 `32 Hz` 以下手机破音低频、在 `2.6 kHz` 人声清晰区温和让位 `-3 dB`。
-- **自动出点乐表，且不撞平台风控**：新增 [score_spotting.py](scripts/score_spotting.py)，自动根据剪辑切点拟合节奏 BPM、标出无对白的开放气口，并内置 6 套纯声学电影配乐原型（详见 [配乐与声音设计协议](references/scoring-and-sound-design.md)）；`preflight.py` 会自动拦截真实作曲家和电影名，防止触发 FlowMusic / Lyria 风控中断。
-- **广播级响度与手机外放质检**：成片与审片包自动测量 EBU R128 积分响度（LUFS）、真峰值（dBTP）以及单声道折叠相位损耗（防竖屏短剧在手机外放时声音发虚），并支持 `--export-score-stem` 单独导出纯配乐分轨方便听审。
+- 想用 AI 从零做出 **30 秒–5 分钟完整剧情短片、动画短片、品牌故事片或连载竖屏微短剧**的创作者；
+- 需要为 **Google Flow (Gemini Omni 1.2 Flash)、Seedance、MiniMax H3、Kling、Veo、Runway** 等主流视频模型批量写高质量、不踩风控词、跨镜连贯提示词的导演与制片人；
+- 希望在本地用纯命令行（Python 3 标准库 + FFmpeg）完成**动态分镜预演、整数帧剪辑、电影级多轨混音、字幕合成与自动化审片**的开发者。
 
 ---
 
-### 它能帮你解决哪些问题
+### 两种使用模式
 
-1. **短平快 vs 完整短片自动分流**
-   - 只要写一条 `≤30s` 提示词或单镜，走 1 步快车道直接按目标模型方言检查并输出；
-   - 做 `>30s` 剧情/动画短片，按 **Stage 0–9** 推进；即使你授权“全权自动推进”，关键关卡（剧本盲读、动态分镜验收、2 镜试拍、终片盲审）也会自动派独立子代理把关，不偷工减料。
-2. **先把故事和台词写对，再动镜头**
-   - 用 3–5 场完整戏替代碎片化 PPT，把空洞形容词翻译成镜头拍得出来的动作；
-   - 写完剧本先跑静态检查与双盲读本（分别只看默片动作、只听纯台词），把逻辑漏洞和解说腔拦在零成本阶段。
-3. **人、物、声、数字跨镜不穿帮**
-   - 角色三视图与道具/场景母板锁定视觉身份，支持跨场回切状态追踪和后期固定屏幕精确烧字（详见 [视听连续性协议](references/continuity-av-protocol.md)）；
-   - 多角色强制“一角一音色”，禁止拿同一音色改音调冒充不同角色。
-4. **先预演、再试拍，不盲目烧 GPU**
-   - 批量生成前，5 秒本地合成零视频 GPU 的动态分镜预演（`animatic.py`）先看节奏；
-   - 只抽 2 条最高风险镜头做金丝雀试拍，验完动态和口型再全量渲染，单镜最多 3 次止损降维。
-5. **电影级后期合成 + 独立审片放行**
-   - 先挑有效表演定入出点，再按整数帧合成母带、字幕与呼吸转场卡（`assemble.py`）；
-   - 生成实体对比大图、切点前后对照图和物理探针包（`audit_pack.py`），由独立审片视角按时间码逐项核验后放行（详见 [后期精剪与审片协议](references/post-cut-and-qa.md)）。
+| 模式 | 适用场景 | 怎么跑 |
+|---|---|---|
+| **快车道（Fast Lane）** | `≤30 秒`单镜、只需要提示词、或诊断改写单条 Prompt | 跳过繁琐仪式，直接按目标视频模型方言生成提示词并自动过检（防黑边、防风控词、防超字数）。 |
+| **完整制片闭环（Stage 0–9）** | `>30 秒`多镜剧情片、动画短片、连载微短剧 | 从故事立意到成片交付全流程把关；即使你授权“不用请示我，全权推进”，剧本盲读、动态分镜验收、2 镜试拍和成片独立盲审依然会自动派独立子代理执行，不偷工减料。 |
 
-### 支持的主流视频模型
+---
 
-- **Gemini Omni 1.2 Flash / Google Flow**（默认主流后端，`3–15s`，内置 `omni_check.py`）
-- **Seedance 2.0 / 2.5**（中英原生、`≤5,000` 字预算、`diagnose_prompt.py`，附带按需检索包 `packs/seedance-retrieval/`）
-- **MiniMax H3**（按需启用，支持 Base / Ref2VA 与原生语言标签，`h3_check.py`）
+### 全链路功能一览（从想法到成片的 10 个阶段）
+
+1. **Stage 0 · 需求定锚**：自动判断你的目标（全片制作 / 只写剧本 / 只出提示词 / 梗图改编 / 诊断返修）、画幅比例（`9:16` 竖屏或 `16:9` 横屏）与默认视频后端，绝不用一堆镜头焦距、采样参数打扰你。
+2. **Stage 1 · 故事立意与类型蓝图**：用“信息差、预期反转、不可逆代价、视听注意力”四个底层开关把点子变成能成立的戏，支持把热梗/段子改编成短剧；内置悬疑反转、情感动画、港式动作、商业连载微短剧等独立方法论。
+3. **Stage 2 · 电影剧本与双盲审读**：
+   - 把空洞修辞翻译成镜头拍得出来的具体动作，强制拦截“PPT 碎片场”和“过半篇幅靠旁白硬念”（`script_lint.py`）；
+   - 机械拆分出**纯默片动作版**与**纯台词版**（`prep_script_review.py`），交给独立视角双盲审读，只看画面通不通、只听台词尬不尬，把剧本毛病消灭在零成本阶段。
+4. **Stage 3 · 美术定妆、声纹锁定与电影配乐圣经**：
+   - **视觉身份锁**：先定角色三视图、核心道具/高频场景母板与定调图，视频生成槽自动切换纯净单人参考图，严禁跨版本混用旧底图；
+   - **一角一音色铁律**：每个说话角色分配唯一 `voice_id`、锁死 `pitch=0` 与稳定情绪基准，先做 1 句试音并用 `voice_cast_check.py` 拦截串戏；
+   - **电影级配乐设计**：内置 6 套纯声学第一性原理配乐原型（[配乐与声音设计协议](references/scoring-and-sound-design.md)），不写任何真实作曲家或电影名（避免触发 FlowMusic / Lyria 风控中断），严禁合成正弦波假配乐。
+5. **Stage 4 · 分镜、四轨声景、切点点乐与零 GPU 预演**：
+   - **多模型方言适配与退役模型拦截**：自动适配目标模型语法，提前规避 AI 高危构图（如正面小字手机屏、复杂手指纠缠、背后长距跟跑），按 180° 轴线、J/L-Cut 声画错位与节奏方差做静态校验（`edit_check.py` / `craft_lint.py` / `continuity_check.py`）；
+   - **跨场状态与精确屏显契约**：跨场回切时自动追踪人物/道具状态、时间线日历与递增/递减读数，固定屏幕上的文字和数字留白到后期精确烧录（`continuity_contract.py`）；
+   - **电影点乐表**：`score_spotting.py` 根据剪辑切点自动拟合节奏 BPM、标出无对白的开放气口（≥1.2s），并按感知峰值前移算法排好音效落点；
+   - **5 秒本地动态分镜（零视频 GPU）**：`animatic.py` 在 5 秒内把首帧图、配音和节奏拼成可看可听的动态分镜 `animatic.mp4`，节奏对了再花钱生成视频；同时导出标准 `EDL` 与 `FCPXML` 时间线（`compile_manifest.py`）。
+6. **Stage 5 · 2 镜金丝雀试拍**：批量渲染前，只抽 2 条最高风险镜头（1 条正面开口对白特写 + 1 条复杂动作/道具交互）做试拍，按 `0.5s` 间隔抽帧验动态、验微表情克制度和口型，确认不翻车再全量开跑。
+7. **Stage 6 · 批量渲染与单镜止损**：每落盘一条素材立刻做 `0.5s` 抽帧与 ASR 口吃检测，相邻镜头支持抽真实末帧无缝交接（`frame_handoff.py`）；单镜最多重试 3 次，按五维降维阶梯（截留干净前段 / 结果态硬切 / 遮挡裁切 / 首尾帧锚定 / 音画分轨）止损，绝不无限烧卡。
+8. **Stage 7 · 选材精剪与电影级母带合成（`assemble.py`）**：
+   - 先静音看素材挑出有效表演区间定入出点，按严格整数帧时钟（`24fps CFR`）合成，自动清除 AI 开头结尾僵停；
+   - **多段配乐与心理声学混音**：支持按剧情转折分段编排多条配乐（`cues[]`）与按感知峰值提前落点的点位音效（`sfx_cues[]`）；对白响起时自动前瞻 `0.20s` 平滑压低配乐、句尾 `0.30s` 平滑回弹，在 `2.6 kHz` 人声清晰区温和让位 `-3 dB` 并切去 `32 Hz` 以下破音低频，高潮前留出带 `15ms` 防咔哒斜坡的静音真空；
+   - 自动渲染高清中文字幕、极简纯黑呼吸转场卡与片头片尾卡，支持导出独立纯配乐分轨（`--export-score-stem`），并输出带 EBU R128 响度实测的机器账本 `timeline_ledger.json`。
+9. **Stage 8 · 对抗式独立盲审与外科修复（`audit_pack.py` + `dialogue_sync.py`）**：
+   - 一键生成审片证据包：含物理探针（CFR/黑边/闪黑/静帧/EBU R128 真峰值/手机单声道折叠相位损耗）、按角色/道具/场景聚类的参考图高清对照矩阵、切点前后精准对照图，以及终版混音中对白波形的毫秒级同步抽查；
+   - 独立审片视角**先盲看终片**再对照探针逐项填写带时间码的裁决（详见 [后期精剪与审片协议](references/post-cut-and-qa.md)）；发现问题先走零算力本地修补，必要时定向补拍 1–3 镜并做差异复审。
+10. **Stage 9 · 交付门禁与资源收口**：`preflight.py --stage deliver` 校验独立审片 `PASS`、零严重缺陷、终片 `SHA256` 一致、所有云端 GPU 与后台定时任务已归零，全部绿灯才允许交片。
+
+---
+
+### 支持的视频模型与按需扩展包
+
+**主流视频模型方言**（内置校验器，随时可按镜头混用）：
+- **Gemini Omni 1.2 Flash / Google Flow**（默认后端，`3–15s`，内置 `omni_check.py`）
+- **Seedance 2.0 / 2.5**（中英原生、`≤5,000` 字预算、`diagnose_prompt.py`）
+- **MiniMax H3**（Base / Ref2VA、原语言标签 `<d>[Language]`、`h3_check.py`）
 - **Kling 3.0 Omni / 4.0 · Wan 3.0 · Veo 3.1 (Flow) · Runway Gen-4.5 · Vidu Q2**
 
+**按需扩展包（`packs/`，用到哪类题材才加载，不占平时上下文）**：
+- `packs/series/`：60–100 集商业连载竖屏微短剧协议 + 五维世界状态账本校验器（`world_state_check.py`）。
+- `packs/hk-craft/`：港式戏剧动力学（戏肉/权力反转/集尾卡点）与动作动能剪辑协议。
+- `packs/seedance-retrieval/`：1,076 条清洁版权结构指纹与 SQLite FTS5 本地零依赖检索器（`seedance_search.py`）。
+
 ---
 
-### 安装与快速上手
+### 从零开始：安装与使用
 
-本仓库 100% 离线、不含任何密钥或私人路径，也不会自动扣费调用付费 API（真正渲染需由本地执行器经 `--dry-run` 确认后运行）。
+#### 1. 环境准备与安装
+
+只需要 **Python 3.10+** 和 **FFmpeg / FFprobe**（渲染字幕与呼吸转场卡时可选安装 `Pillow`）。本仓库 **100% 离线、零 API 密钥、绝不自动扣费**。
 
 ```bash
 git clone https://github.com/Eleven1111/shortdrama-producer-agent.git
 cd shortdrama-producer-agent
 
-# 推荐用软链安装，避免多工具之间版本分叉
+# 推荐软链安装（自动挂载到 Codex / Antigravity / Claude Code / WorkBuddy）
 ./install.sh --link
 ```
 
-常用命令示例：
+#### 2. 直接用自然语言指挥 AI 助手
+
+安装完成后，在你的 AI 助手中直接发需求即可，不需要记任何内部脚本名：
+
+- **只写单镜提示词（走快车道）**：
+  > “帮我写一条 8 秒竖屏 Gemini Omni 提示词：雨夜便利店门口，穿黄色雨衣的女孩把一把旧钥匙塞进失物招领箱，最后抬头看了眼玻璃反光。”
+- **做一个完整 60 秒短片（自动跑 Stage 0–9）**：
+  > “我想做一个 60 秒的黑色悬疑短片，讲一个外卖员凌晨送餐发现收件地址是自己家。走完整流程，先把剧本和分镜做扎实，不用问我技术参数。”
+- **把一个段子/热梗改成短剧**：
+  > “把这个段子改编成 45 秒反转动画短片，要有视觉包袱，不要靠旁白硬讲：[粘贴段子]。”
+
+#### 3. 本地命令行工具（进阶 / 自动化流水线）
+
+如果你想手动或集成到脚本里运行各个质检与合成工具：
 
 ```bash
-# 1. 剧本双盲审读与前置检查
+# 剧本双盲拆包与剧本定稿门禁
 python3 scripts/prep_script_review.py prep script.md --mode drama --out script_review_pack.md
 python3 scripts/preflight.py script.md --stage script --mode drama --review script_review.md --strict
 
-# 2. 编译制作清单、生成电影点乐表、跑渲染前总检与 5 秒动态分镜预演
+# 分镜编译（生成 manifest / HTML / EDL / FCPXML）、点乐表、渲染前总检与 5 秒动态分镜
 python3 scripts/compile_manifest.py shots.md --out-dir dist/demo --title "短剧样片"
 python3 scripts/score_spotting.py dist/demo/production_manifest.json --out dist/demo/score_spotting.json
 python3 scripts/preflight.py dist/demo/production_manifest.json --stage pre-render
 python3 scripts/animatic.py dist/demo/production_manifest.json --out dist/demo/animatic.mp4
 
-# 3. 合成终片（可同步导出纯配乐分轨）、生成审片包并执行交付放行检查
+# 单项质检（模型方言 / 连续性 / 剪辑文法 / 声线一致）
+python3 scripts/omni_check.py omni_shot.txt --version 1.2-flash
+python3 scripts/h3_check.py h3_shot.txt --mode ref2va -s 6
+python3 scripts/continuity_check.py shots.md
+python3 scripts/edit_check.py shots.md --episode-end
+python3 scripts/voice_cast_check.py voice_manifest.json --require-asr
+
+# 电影级母带合成（支持导出纯配乐分轨）、生成审片包与交付放行门禁
 python3 scripts/assemble.py dist/demo/production_manifest.json --out dist/demo/final.mp4 --export-score-stem dist/demo/score_stem.wav
 python3 scripts/audit_pack.py dist/demo/final.mp4 --out-dir dist/demo/audit_pack --manifest dist/demo/production_manifest.json --ledger dist/demo/final_timeline_ledger.json
 python3 scripts/preflight.py --stage deliver --manifest dist/demo/production_manifest.json --video dist/demo/final.mp4 --verdict dist/demo/audit_pack/audit_verdict.json
 ```
+
+---
 
 ### 目录结构
 
@@ -98,8 +149,8 @@ shortdrama-producer-agent/
 ├── scripts/                      # 剧本/连续性/方言/声线/点乐/预演/母带合成/审片与交付脚本
 ├── references/                   # 剧作、导演调度、视听连续性、配乐混音、后期审片与 4 份模型方言卡
 ├── packs/                        # 按需扩展包：连载微短剧 series/ · 港片工艺 hk-craft/ · Seedance 检索
-├── docs/                         # 评测与扩展参考文档
-├── tests/                        # 单元测试、负控测试与端到端合成测试
+├── docs/                         # 检索评测与扩展参考文档
+├── tests/                        # 全量单元测试、负控变异测试与端到端 FFmpeg 合成测试
 ├── LICENSE                       # MIT License
 └── NOTICE.md                     # 第三方开源方法论与数据声明
 ```
@@ -108,20 +159,27 @@ shortdrama-producer-agent/
 
 ## English
 
-### What is this?
+### What is `shortdrama-producer-agent`?
 
-**shortdrama-producer-agent (v5.4.0)** is an offline, zero-secret production pipeline for turning a story idea into a finished AI short film or micro-drama—without the usual failure modes (face drift, voice switching across shots, exposition-heavy scripts, BGM drowning dialogue, or wasted GPU rerolls).
+**shortdrama-producer-agent (v5.4.0)** is an offline, zero-secret AI film & short-drama production skill and local CLI toolchain. Instead of stopping at a single pretty 5-second clip, it gives your AI agent (Claude Code, Codex, Antigravity, WorkBuddy) a complete studio pipeline to take a raw idea all the way to a finished, cinema-mastered short film—preventing the classic AI video failures: face drift, voice switching across shots, exposition-heavy scripts, BGM drowning dialogue, continuity errors, and wasted GPU rerolls.
 
-- **Fast Lane (`≤30s` / prompt-only)**: 1-step dialect-checked prompt output for Gemini Omni 1.2 Flash (Google Flow), Seedance 2.0/2.5, MiniMax H3, Kling, Wan, Veo, Runway, and Vidu.
-- **Full Closed Loop (`>30s`, Stage 0–9)**: Blind-reviewed screenplay → character/prop look-dev & 1-character-1-voice lock → comb-filter cut spotting & Flow-safe acoustic scoring (`score_spotting.py`, `references/scoring-and-sound-design.md`) → 5-second zero-GPU animatic (`animatic.py`) → 2-shot pilot → integer-frame mastering (`assemble.py` with multi-cue scores, perceived-peak Spot SFX, smooth ramp ducking, 2.6 kHz dialogue-pocket EQ, and EBU R128 measurement) → independent blind audit (`audit_pack.py` with HD entity sheets, cut pairs, dialogue sync check, and mono-fold phase probe) → SHA256 delivery gate (`preflight.py --stage deliver`).
-- **Extensible & Zero-Bloat**: Core scripts run on Python 3 stdlib + `ffmpeg`/`ffprobe` (+ `Pillow` for captions/cards). Optional genre packs live in `packs/` (`series/`, `hk-craft/`, `seedance-retrieval/`).
+### How it works
 
-### Install & Verify
+- **Fast Lane (`≤30s` single-shot or prompt-only)**: Go straight from idea to dialect-checked prompts for **Gemini Omni 1.2 Flash (Google Flow)**, **Seedance 2.0/2.5**, **MiniMax H3**, **Kling**, **Wan**, **Veo**, **Runway**, and **Vidu**.
+- **Full Studio Loop (`>30s`, Stage 0–9)**:
+  1. **Story & Blind-Reviewed Screenplay**: Turn ideas or memes into 3–5 real dramatic scenes with observable physical action; lint out exposition (`script_lint.py`) and run dual-blind silent-visual + dialogue-only reviews (`prep_script_review.py`).
+  2. **Look-Dev, Voice Lock & Scoring Bible**: Lock 3-panel character sheets, prop/location master plates, 1-character-1-voice TTS casts (`voice_cast_check.py`), and Flow/Lyria-safe pure-acoustic scoring archetypes ([references/scoring-and-sound-design.md](references/scoring-and-sound-design.md)).
+  3. **Shotlist, Spotting & 0-GPU Animatic**: Track cross-scene continuity & exact screen numbers (`continuity_contract.py`), fit cut-aligned BPM & dialogue pockets (`score_spotting.py`), export HTML/EDL/FCPXML (`compile_manifest.py`), and preview pacing in 5 seconds with zero video GPU (`animatic.py`).
+  4. **2-Shot Canary Pilot & Surgical Mastering**: Test the 2 riskiest shots before batch rendering; review takes and assemble on an exact integer frame clock (`assemble.py`) with multi-cue scores, perceived-peak Spot SFX, smooth ramp ducking, 2.6 kHz dialogue-pocket EQ, Pillow captions/breath cards, optional isolated score-stem export, and EBU R128 loudness metering.
+  5. **Independent Blind Audit & Delivery Gate**: Build HD entity sheets, cut-point pairs, dialogue-sync checks, and EBU R128 + mono-fold phase probes (`audit_pack.py`, `dialogue_sync.py`), then verify timecoded independent approval, `SHA256`, and teardown (`preflight.py --stage deliver`).
+- **Opt-in Genre Packs (`packs/`)**: Vertical serialized microdrama (`packs/series/`), HK kinetic dramaturgy & editing (`packs/hk-craft/`), and offline Seedance pattern search (`packs/seedance-retrieval/`).
+
+### Quick Start
 
 ```bash
 git clone https://github.com/Eleven1111/shortdrama-producer-agent.git
 cd shortdrama-producer-agent
-./install.sh --link                 # symlink to Codex/Antigravity, Claude Code, WorkBuddy
+./install.sh --link                 # symlink into Codex/Antigravity, Claude Code, WorkBuddy
 python3 scripts/validate_structure.py
 python3 -m pytest -q
 ```
