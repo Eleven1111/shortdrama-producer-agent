@@ -28,6 +28,7 @@ import assemble
 import audit_evidence
 import edit_check  # noqa: E402
 import prep_script_review  # noqa: E402
+import score_spotting  # noqa: E402
 import script_lint  # noqa: E402
 import voice_cast_check  # noqa: E402
 
@@ -424,19 +425,69 @@ def check_prerender_stage(
             if w not in warnings:
                 warnings.append(w)
 
-    # 5. Audio spotting check
+    # 5. Audio spotting check (single score_file, multi-cue cues[], Spot SFX sfx_cues[], composer guard)
     spotting = manifest.get("audio_spotting") or {}
     sound_bed = manifest.get("sound_bed") or {}
     score_file = spotting.get("score_file") or sound_bed.get("file")
     score_source = str(spotting.get("score_source") or sound_bed.get("name") or "").lower()
     if any(tok in score_source for tok in ("sine", "synth_sine", "python_sine")):
         errors.append(f"严禁使用合成正弦波假配乐（score_source={score_source!r}）—— 改用 flowmusic 真实器乐 WAV")
+    for pkey in ("prompt", "score_prompt"):
+        leaked = score_spotting.find_forbidden_composer_names(str(spotting.get(pkey) or ""))
+        if leaked:
+            errors.append(f"audio_spotting.{pkey} 含真实作曲家/影片名（{', '.join(leaked)}），必触发 FlowMusic 风控中止，请改写为纯声学原型描述")
     if score_file and not skip_file_check:
         sf_path = pathlib.Path(score_file)
         if not sf_path.is_absolute():
             sf_path = manifest_dir / sf_path
         if not sf_path.is_file():
             errors.append(f"音频统筹配乐文件缺失: {score_file}")
+    for ci, cue in enumerate(spotting.get("cues") or []):
+        if not isinstance(cue, dict):
+            errors.append(f"audio_spotting.cues[{ci}] 必须为对象")
+            continue
+        cid = str(cue.get("id") or f"M{ci + 1}")
+        c_src = str(cue.get("source") or "").lower()
+        if any(tok in c_src for tok in ("sine", "synth_sine", "python_sine")):
+            errors.append(f"分幕配乐 Cue {cid} 严禁使用合成正弦波假配乐（source={c_src!r}）")
+        c_leaked = score_spotting.find_forbidden_composer_names(str(cue.get("prompt") or ""))
+        if c_leaked:
+            errors.append(f"分幕配乐 Cue {cid} prompt 含真实作曲家/影片名（{', '.join(c_leaked)}）")
+        c_start = cue.get("start_s", 0.0)
+        c_end = cue.get("end_s")
+        if c_start < 0 or (c_end is not None and c_end <= c_start):
+            errors.append(f"分幕配乐 Cue {cid} 时段无效: [{c_start}, {c_end}]")
+        c_file = cue.get("file")
+        if not c_file:
+            errors.append(f"分幕配乐 Cue {cid} 缺少 file 路径")
+        elif not skip_file_check:
+            cp = pathlib.Path(str(c_file))
+            if not cp.is_absolute():
+                cp = manifest_dir / cp
+            if not cp.is_file():
+                errors.append(f"分幕配乐 Cue {cid} 文件缺失: {c_file}")
+    for si, scue in enumerate(spotting.get("sfx_cues") or []):
+        if not isinstance(scue, dict):
+            errors.append(f"audio_spotting.sfx_cues[{si}] 必须为对象")
+            continue
+        sid_c = str(scue.get("id") or f"sfx_{si + 1:02d}")
+        hit_s = float(scue.get("hit_s", -1.0))
+        peak_off = float(scue.get("peak_offset_s", 0.0))
+        if hit_s < 0.0:
+            errors.append(f"Spot SFX {sid_c} hit_s 无效: {hit_s}")
+        if peak_off < 0.0:
+            errors.append(f"Spot SFX {sid_c} peak_offset_s 不能为负: {peak_off}")
+        elif hit_s >= 0.0 and (hit_s - peak_off) < 0.0:
+            warnings.append(f"Spot SFX {sid_c}: hit_s({hit_s:.2f}s) - peak_offset_s({peak_off:.2f}s) < 0，起音将被截断至 0.0s")
+        s_file = scue.get("file")
+        if not s_file:
+            errors.append(f"Spot SFX {sid_c} 缺少 file 路径")
+        elif not skip_file_check:
+            sp = pathlib.Path(str(s_file))
+            if not sp.is_absolute():
+                sp = manifest_dir / sp
+            if not sp.is_file():
+                errors.append(f"Spot SFX {sid_c} 文件缺失: {s_file}")
 
     return {
         "stage": "pre-render",

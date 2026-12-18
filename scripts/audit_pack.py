@@ -29,6 +29,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
+import assemble
 import audit_evidence
 import dialogue_sync
 import cut_audit_frames  # noqa: E402
@@ -91,10 +92,27 @@ def _probe_loudness(video_path: pathlib.Path) -> dict:
     max_m = re.search(r"max_volume:\s*([-\d.]+)\s*dB", proc.stderr)
     mean_db = float(mean_m.group(1)) if mean_m else -91.0
     max_db = float(max_m.group(1)) if max_m else -91.0
+
+    ebu = assemble.measure_ebu_r128(video_path)
+    mono_proc = subprocess.run(
+        ["ffmpeg", "-i", str(video_path), "-af", "pan=mono|c0=0.5*c0+0.5*c1,volumedetect", "-f", "null", "-"],
+        capture_output=True, text=True, check=False,
+    )
+    mono_m = re.search(r"mean_volume:\s*([-\d.]+)\s*dB", mono_proc.stderr)
+    mono_mean_db = float(mono_m.group(1)) if mono_m else None
+    mono_fold_db = round(mono_mean_db - mean_db, 2) if (mono_mean_db is not None and mean_db > -80.0) else None
+
+    tp = ebu["true_peak_dbtp"]
     return {
         "mean_db": mean_db,
         "max_db": max_db,
+        "lufs": ebu["lufs"],
+        "true_peak_dbtp": tp,
+        "lra_lu": ebu["lra_lu"],
+        "mono_fold_db": mono_fold_db,
         "clipping_detected": max_db > -0.8,
+        "true_peak_exceeded": bool(tp is not None and tp > -1.0),
+        "mono_phase_loss": bool(mono_fold_db is not None and mono_fold_db < -4.5),
         "silent_master": mean_db < -42.0,
         "too_quiet": -42.0 <= mean_db < -28.0,
     }
@@ -351,17 +369,8 @@ def generate_audit_pack(
     extra_cuts: list[float] | None = None,
     delta: float = 0.12,
 ) -> dict:
-    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
-        raise RuntimeError("需要本机安装 ffmpeg 与 ffprobe")
     if not video_path.is_file():
         raise FileNotFoundError(f"待审视频不存在: {video_path}")
-
-    out_dir.mkdir(parents=True, exist_ok=True)
-    frames_dir = out_dir / "frames"
-    cuts_dir = out_dir / "cuts"
-    frames_dir.mkdir(exist_ok=True)
-    cuts_dir.mkdir(exist_ok=True)
-
     for path in (manifest_path, ledger_path):
         if path is not None and not path.is_file():
             raise FileNotFoundError(path)
@@ -375,6 +384,14 @@ def generate_audit_pack(
     if ledger and manifest_path and ledger.get("manifest_sha256"):
         if ledger["manifest_sha256"] != _sha256_file(manifest_path):
             raise ValueError("合成清单 SHA256 与时间轴不符")
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        raise RuntimeError("需要本机安装 ffmpeg 与 ffprobe")
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    frames_dir = out_dir / "frames"
+    cuts_dir = out_dir / "cuts"
+    frames_dir.mkdir(exist_ok=True)
+    cuts_dir.mkdir(exist_ok=True)
     media = _probe_media(video_path)
     loudness = _probe_loudness(video_path)
     segs, cuts, card_wins, sil_wins, hold_wins = _segments_from_inputs(media["duration_s"], manifest, ledger)
@@ -431,6 +448,12 @@ def generate_audit_pack(
         auto_flags.append({"severity": "CRITICAL", "code": "AV_SKEW", "detail": f"av_skew_ms={media['av_skew_ms']}"})
     if loudness["clipping_detected"]:
         auto_flags.append({"severity": "CRITICAL", "code": "AUDIO_CLIPPING", "detail": f"max_db={loudness['max_db']} > -0.8 dBFS"})
+    if loudness.get("true_peak_exceeded"):
+        tp_val = loudness["true_peak_dbtp"]
+        sev = "CRITICAL" if tp_val > -0.5 else "WARN"
+        auto_flags.append({"severity": sev, "code": "TRUE_PEAK_EXCEEDED", "detail": f"true_peak={tp_val} dBTP > -1.0 dBTP"})
+    if loudness.get("mono_phase_loss"):
+        auto_flags.append({"severity": "WARN", "code": "MONO_PHASE_LOSS", "detail": f"mono_fold_db={loudness['mono_fold_db']} dB < -4.5 dB（手机单声道外放存在相位抵消风险）"})
     if loudness["silent_master"] and not (manifest or {}).get("meta", {}).get("intentional_silence"):
         auto_flags.append({"severity": "CRITICAL", "code": "SILENT_MASTER", "detail": f"mean_db={loudness['mean_db']}"})
     if crop_probe["letterbox_detected"]:

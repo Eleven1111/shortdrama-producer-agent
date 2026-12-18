@@ -21,6 +21,16 @@ jobs:
         with:
           python-version: "3.11"
 
+      - name: Install test dependencies
+        run: python3 -m pip install --disable-pip-version-check -q pytest pyyaml pillow
+
+      - name: Ensure ffmpeg is available on Linux
+        if: runner.os == 'Linux'
+        run: |
+          if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          fi
+
       - name: Single-source entrypoints & structure anti-rot gate
         run: python3 scripts/validate_structure.py
 
@@ -51,7 +61,7 @@ jobs:
           PY2
 
       - name: Full Python unit test suite
-        run: python3 -m unittest discover -s tests -p 'test_*.py' -v
+        run: python3 -m pytest -v
 
       - name: Local install, link, and update smoke test
         run: /bin/bash tests/test_install.sh
