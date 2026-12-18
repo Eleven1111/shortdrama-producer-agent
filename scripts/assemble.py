@@ -84,6 +84,86 @@ def measure_audio_loudness(media_path: pathlib.Path, ffmpeg_bin: str = "ffmpeg")
     return mean_db, max_db
 
 
+def measure_ebu_r128(media_path: pathlib.Path, ffmpeg_bin: str = "ffmpeg") -> dict:
+    """用 FFmpeg 原生 loudnorm 测量 EBU R128 积分响度 (LUFS)、真峰值 (dBTP) 与动态范围 (LRA)。"""
+    proc = subprocess.run(
+        [
+            ffmpeg_bin, "-hide_banner", "-nostats", "-i", str(media_path),
+            "-af", "loudnorm=I=-16:TP=-1.5:LRA=11:print_format=json",
+            "-f", "null", "-",
+        ],
+        capture_output=True, text=True, check=False,
+    )
+    m = re.search(r"\{[^{}]*\"input_i\"[^{}]*\}", proc.stderr, re.DOTALL)
+    if not m:
+        return {"lufs": None, "true_peak_dbtp": None, "lra_lu": None}
+    try:
+        data = json.loads(m.group(0))
+        def _num(val: object) -> float | None:
+            try:
+                f = float(val)
+                return round(f, 2) if math.isfinite(f) else None
+            except (TypeError, ValueError):
+                return None
+        return {
+            "lufs": _num(data.get("input_i")),
+            "true_peak_dbtp": _num(data.get("input_tp")),
+            "lra_lu": _num(data.get("input_lra")),
+        }
+    except ValueError:
+        return {"lufs": None, "true_peak_dbtp": None, "lra_lu": None}
+
+
+def _merge_windows(windows: list[tuple[float, float]], gap_s: float = 0.05) -> list[tuple[float, float]]:
+    valid = sorted((max(0.0, float(a)), float(b)) for a, b in windows if float(b) > float(a))
+    merged: list[list[float]] = []
+    for a, b in valid:
+        if merged and a <= merged[-1][1] + gap_s:
+            merged[-1][1] = max(merged[-1][1], b)
+        else:
+            merged.append([a, b])
+    return [(a, b) for a, b in merged]
+
+
+def _smooth_window_env_expr(windows: list[tuple[float, float]], pre_s: float, post_s: float) -> str:
+    """构造无阶跃咔哒声的 FFmpeg 分段线性包络表达式（0 → 1 平滑斜坡）。"""
+    merged = _merge_windows(windows, gap_s=max(0.02, pre_s + post_s))
+    if not merged:
+        return "0"
+    pre = max(0.005, float(pre_s))
+    post = max(0.005, float(post_s))
+    terms: list[str] = []
+    for a, b in merged:
+        r_in = f"clip((t-{a - pre:.3f})/{pre:.3f},0,1)"
+        r_out = f"clip(({b + post:.3f}-t)/{post:.3f},0,1)"
+        terms.append(f"min({r_in},{r_out})")
+    joined = "+".join(terms)
+    return joined if len(terms) == 1 else f"min(1,{joined})"
+
+
+def build_smooth_bgm_volume_expr(
+    base_linear: float,
+    duck_linear: float,
+    speech_windows: list[tuple[float, float]],
+    silence_windows: list[tuple[float, float]],
+    *,
+    pre_ramp_s: float = 0.20,
+    post_ramp_s: float = 0.30,
+    silence_ramp_s: float = 0.015,
+) -> str:
+    """平滑心理声学闪避 + 15ms 防咔哒静音真空窗表达式（替代 0ms 硬阶跃）。"""
+    sp_env = _smooth_window_env_expr(speech_windows, pre_ramp_s, post_ramp_s)
+    sil_env = _smooth_window_env_expr(silence_windows, silence_ramp_s, silence_ramp_s)
+    delta = base_linear - duck_linear
+    if sp_env == "0":
+        ducked = f"{base_linear:.4f}"
+    else:
+        ducked = f"({base_linear:.4f}-({delta:.4f})*{sp_env})"
+    if sil_env == "0":
+        return ducked
+    return f"({ducked}*(1-{sil_env}))"
+
+
 def extract_lip_spans(
     wav_path: pathlib.Path,
     *,
@@ -396,14 +476,61 @@ def build_cinema_plan(
                 "silence_window_rel": entry.get("silence_window_rel") or post.get("silence_window_rel"),
             })
 
+    score_cues: list[dict] = []
+    for ci, raw_cue in enumerate(spotting.get("cues") or []):
+        if not isinstance(raw_cue, dict) or not raw_cue.get("file"):
+            continue
+        c_path = _resolve_path(str(raw_cue["file"]), manifest_dir)
+        start_s = float(raw_cue.get("start_s", 0.0))
+        end_s = float(raw_cue["end_s"]) if raw_cue.get("end_s") is not None else None
+        if not math.isfinite(start_s) or start_s < 0.0:
+            raise ValueError(f"audio_spotting.cues[{ci}]: start_s 无效 ({start_s})")
+        if end_s is not None and (not math.isfinite(end_s) or end_s <= start_s):
+            raise ValueError(f"audio_spotting.cues[{ci}]: end_s ({end_s}) 必须大于 start_s ({start_s})")
+        gain_db = float(raw_cue.get("gain_db", spotting.get("bed_db", -20.0)))
+        score_cues.append({
+            "id": str(raw_cue.get("id") or f"M{ci + 1}"),
+            "file": str(c_path) if c_path else None,
+            "start_s": start_s,
+            "end_s": end_s,
+            "gain_linear": round(10.0 ** (gain_db / 20.0), 4),
+            "fade_in_s": max(0.0, float(raw_cue.get("fade_in_s", 0.6))),
+            "fade_out_s": max(0.0, float(raw_cue.get("fade_out_s", 1.2))),
+            "loop": bool(raw_cue.get("loop", False)),
+        })
+
+    sfx_cues: list[dict] = []
+    for si, raw_sfx in enumerate(spotting.get("sfx_cues") or []):
+        if not isinstance(raw_sfx, dict) or not raw_sfx.get("file"):
+            continue
+        s_path = _resolve_path(str(raw_sfx["file"]), manifest_dir)
+        hit_s = float(raw_sfx.get("hit_s", 0.0))
+        peak_offset_s = max(0.0, float(raw_sfx.get("peak_offset_s", 0.0)))
+        if not math.isfinite(hit_s) or hit_s < 0.0:
+            raise ValueError(f"audio_spotting.sfx_cues[{si}]: hit_s 无效 ({hit_s})")
+        gain_db = float(raw_sfx.get("gain_db", -3.0))
+        sfx_cues.append({
+            "id": str(raw_sfx.get("id") or f"sfx_{si + 1:02d}"),
+            "file": str(s_path) if s_path else None,
+            "hit_s": hit_s,
+            "peak_offset_s": peak_offset_s,
+            "onset_s": max(0.0, hit_s - peak_offset_s),
+            "gain_linear": round(10.0 ** (gain_db / 20.0), 4),
+        })
+
     return {
         "title": manifest.get("title", "Cinema Master"),
         "fps": target_fps,
         "width": target_w,
         "height": target_h,
         "score_file": str(resolved_score) if resolved_score else None,
+        "score_cues": score_cues,
+        "sfx_cues": sfx_cues,
         "bgm_base_linear": bgm_base_lin,
         "bgm_duck_linear": bgm_duck_lin,
+        "duck_pre_s": max(0.02, float(spotting.get("duck_pre_s", 0.20))),
+        "duck_post_s": max(0.02, float(spotting.get("duck_post_s", 0.30))),
+        "dialogue_eq": bool(spotting.get("dialogue_eq", True)),
         "bgm_fade_in_s": float(spotting.get("fade_in_s", 1.5)),
         "bgm_fade_out_s": float(spotting.get("fade_out_s", 2.5)),
         "target_mean_db": float(spotting.get("target_mean_db", -20.0)),
@@ -468,6 +595,7 @@ def assemble_film(
     qa_sheet_path: pathlib.Path | None = None,
     ledger_path: pathlib.Path | None = None,
     work_dir: pathlib.Path | None = None,
+    export_score_stem: pathlib.Path | None = None,
     dry_run: bool = False,
 ) -> dict:
     manifest_dir = manifest_path.parent
@@ -498,6 +626,12 @@ def assemble_film(
     # Strict negative-control pre-checks BEFORE encoding anything
     if plan["score_file"] and not pathlib.Path(plan["score_file"]).is_file():
         raise FileNotFoundError(f"缺少配乐文件: {plan['score_file']}")
+    for cue in plan.get("score_cues") or []:
+        if not cue.get("file") or not pathlib.Path(cue["file"]).is_file():
+            raise FileNotFoundError(f"缺少分幕配乐 Cue 文件 ({cue.get('id')}): {cue.get('file')}")
+    for scue in plan.get("sfx_cues") or []:
+        if not scue.get("file") or not pathlib.Path(scue["file"]).is_file():
+            raise FileNotFoundError(f"缺少 Spot SFX 文件 ({scue.get('id')}): {scue.get('file')}")
 
     probed_videos: dict[str, dict] = {}
     for item in plan["items"]:
@@ -789,17 +923,78 @@ def assemble_film(
         check=True,
     )
 
-    # Build continuous BGM track (or silent base track)
+    # Build continuous BGM track (multi-cue spotting, single-file fallback, or silent base track)
     bgm_full = wdir / "bgm_scored.wav"
-    if plan["score_file"]:
-        sil_expr = "+".join(f"between(t,{max(0.0, s):.2f},{e:.2f})" for s, e in silence_windows) or "0"
-        sp_expr = "+".join(f"between(t,{max(0.0, s):.2f},{e:.2f})" for s, e in speech_windows) or "0"
-        vol_expr = (
-            f"if(gt({sil_expr},0),0.000,if(gt({sp_expr},0),{plan['bgm_duck_linear']:.4f},{plan['bgm_base_linear']:.4f}))"
+    eq_chain = "highpass=f=32,equalizer=f=2600:t=q:w=1.1:g=-3.0" if (plan["dialogue_eq"] and speech_windows) else "highpass=f=32"
+    if plan["score_cues"]:
+        # Render multi-cue score bed on exact 48 kHz sample grid before applying smooth ducking & EQ
+        cues_raw = wdir / "bgm_cues_raw.wav"
+        cue_cmd = [
+            ffmpeg_bin, "-y", "-v", "error",
+            "-f", "lavfi", "-i", f"anullsrc=r=48000:cl=stereo:d={total_dur:.6f}",
+        ]
+        cue_parts = ["[0:a]aformat=sample_rates=48000:channel_layouts=stereo[c0]"]
+        cue_labels = ["[c0]"]
+        for ci, cue in enumerate(plan["score_cues"], start=1):
+            c_start = cue["start_s"]
+            c_end = cue["end_s"] if cue["end_s"] is not None else total_dur
+            c_dur = max(0.05, min(total_dur, c_end) - c_start)
+            if c_start >= total_dur:
+                continue
+            if cue["loop"]:
+                cue_cmd += ["-stream_loop", "-1"]
+            cue_cmd += ["-i", cue["file"]]
+            c_chain = [
+                "aformat=sample_rates=48000:channel_layouts=stereo",
+                f"atrim=0:{c_dur:.6f}",
+                "asetpts=PTS-STARTPTS",
+                f"volume={cue['gain_linear']:.4f}",
+            ]
+            if cue["fade_in_s"] > 0 and c_dur > cue["fade_in_s"]:
+                c_chain.append(f"afade=t=in:st=0:d={cue['fade_in_s']:.3f}")
+            if cue["fade_out_s"] > 0 and c_dur > cue["fade_out_s"]:
+                c_chain.append(f"afade=t=out:st={max(0.0, c_dur - cue['fade_out_s']):.3f}:d={cue['fade_out_s']:.3f}")
+            delay_samps = max(0, round(c_start * 48000))
+            if delay_samps > 0:
+                c_chain.append(f"adelay={delay_samps}S|{delay_samps}S")
+            cue_parts.append(f"[{ci}:a]" + ",".join(c_chain) + f"[c{ci}]")
+            cue_labels.append(f"[c{ci}]")
+        if len(cue_labels) == 1:
+            cue_parts.append("[c0]anull[cues_out]")
+        else:
+            cue_parts.append(
+                f"{''.join(cue_labels)}amix=inputs={len(cue_labels)}:duration=first:dropout_transition=0:normalize=0[cues_out]"
+            )
+        subprocess.run(
+            [*cue_cmd, "-filter_complex", ";".join(cue_parts), "-map", "[cues_out]", "-ar", "48000", "-ac", "2", str(cues_raw)],
+            check=True,
+        )
+        duck_ratio = (plan["bgm_duck_linear"] / plan["bgm_base_linear"]) if plan["bgm_base_linear"] > 1e-6 else 0.4467
+        vol_expr = build_smooth_bgm_volume_expr(
+            1.0,
+            duck_ratio,
+            speech_windows,
+            silence_windows,
+            pre_ramp_s=plan["duck_pre_s"],
+            post_ramp_s=plan["duck_post_s"],
+        )
+        af_bgm = f"aresample=48000,{eq_chain},volume='{vol_expr}':eval=frame"
+        subprocess.run(
+            [ffmpeg_bin, "-y", "-v", "error", "-i", str(cues_raw), "-t", f"{total_dur:.6f}", "-af", af_bgm, "-ac", "2", "-ar", "48000", str(bgm_full)],
+            check=True,
+        )
+    elif plan["score_file"]:
+        vol_expr = build_smooth_bgm_volume_expr(
+            plan["bgm_base_linear"],
+            plan["bgm_duck_linear"],
+            speech_windows,
+            silence_windows,
+            pre_ramp_s=plan["duck_pre_s"],
+            post_ramp_s=plan["duck_post_s"],
         )
         fin = plan["bgm_fade_in_s"]
         fout = plan["bgm_fade_out_s"]
-        af_bgm = f"aresample=48000,volume='{vol_expr}':eval=frame"
+        af_bgm = f"aresample=48000,{eq_chain},volume='{vol_expr}':eval=frame"
         if fin > 0 and total_dur > fin:
             af_bgm += f",afade=t=in:st=0:d={fin:.2f}"
         if fout > 0 and total_dur > fout:
@@ -822,6 +1017,15 @@ def assemble_film(
             ],
             check=True,
         )
+
+    if export_score_stem:
+        export_score_stem.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(bgm_full, export_score_stem)
+
+    # Append synchronized Spot SFX cues (onset = max(0, hit_s - peak_offset_s))
+    for scue in plan.get("sfx_cues") or []:
+        if scue.get("file"):
+            audio_events.append((scue["onset_s"], pathlib.Path(scue["file"]), scue["gain_linear"], 1.0))
 
     # Mix BGM + TTS stems + native SFX
     mix_cmd = [ffmpeg_bin, "-y", "-v", "error", "-i", str(bgm_full)]
@@ -881,6 +1085,7 @@ def assemble_film(
     if out_info["frame_count"] != frame_cursor:
         raise ValueError(f"终版视频帧数 {out_info['frame_count']} 与时间线 {frame_cursor} 不符")
     final_mean, final_peak = measure_audio_loudness(out_path, ffmpeg_bin=ffmpeg_bin)
+    ebu = measure_ebu_r128(out_path, ffmpeg_bin=ffmpeg_bin)
     sha = _sha256_file(out_path)
 
     cuts = [seg["end_s"] for seg in ledger_segments[:-1]]
@@ -899,6 +1104,12 @@ def assemble_film(
         "duration_s": round(out_info["duration_s"], 4),
         "audio_mean_db": final_mean,
         "audio_peak_db": final_peak,
+        "audio_lufs": ebu["lufs"],
+        "audio_true_peak_dbtp": ebu["true_peak_dbtp"],
+        "audio_lra_lu": ebu["lra_lu"],
+        "score_cues_count": len(plan["score_cues"]),
+        "sfx_cues_count": len(plan["sfx_cues"]),
+        "score_stem_file": str(export_score_stem) if export_score_stem else None,
         "cuts": cuts,
         "card_windows": card_windows,
         "silence_windows": [[round(a, 3), round(b, 3)] for a, b in silence_windows],
@@ -928,6 +1139,10 @@ def assemble_film(
         "output_probe": out_info,
         "audio_mean_db": final_mean,
         "audio_peak_db": final_peak,
+        "audio_lufs": ebu["lufs"],
+        "audio_true_peak_dbtp": ebu["true_peak_dbtp"],
+        "audio_lra_lu": ebu["lra_lu"],
+        "score_stem": str(export_score_stem) if export_score_stem else None,
         "video_sha256": sha,
     }
 
@@ -948,6 +1163,7 @@ def main() -> int:
     ap.add_argument("--qa-sheet", help="可选：导出 4x3 QA 拼图路径")
     ap.add_argument("--ledger", help="可选：自定义 timeline_ledger.json 输出路径")
     ap.add_argument("--work-dir", help="可选：中间片段工作目录")
+    ap.add_argument("--export-score-stem", help="可选：额外导出独立配乐分轨 WAV（供 Stage 8 独立听审）")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args()
@@ -968,6 +1184,7 @@ def main() -> int:
             qa_sheet_path=pathlib.Path(args.qa_sheet).expanduser().resolve() if args.qa_sheet else None,
             ledger_path=pathlib.Path(args.ledger).expanduser().resolve() if args.ledger else None,
             work_dir=pathlib.Path(args.work_dir).expanduser().resolve() if args.work_dir else None,
+            export_score_stem=pathlib.Path(args.export_score_stem).expanduser().resolve() if args.export_score_stem else None,
             dry_run=args.dry_run,
         )
     except Exception as exc:

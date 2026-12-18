@@ -25,8 +25,8 @@
 
 1. **局部闪现 AI 乱码/水印**：若仅局部区域在短时段内闪现乱码或伪影，优先从**同镜相邻干净帧**裁取补丁做羽化静态 `overlay` 并 `-c:a copy`（无痕且不损原声），优于会糊画面的 `delogo` 与高成本整条重抽。
 2. **电影级真配乐与 J/L-Cut 声画错位**：
-   - **严禁用 Python 正弦波合成假 BGM**；短剧配乐优先调用 `flowmusic`（`Lyria 3.5` 纯器乐 WAV），且提示词**禁用真实作曲家/艺人姓名**（如 Hans Zimmer / Trent Reznor 会触发流式中止 `exit_code: 6`），只写纯器乐编排与情绪推进；
-   - 剪辑合成标配真 **J-Cut / L-Cut 音轨交错**（紧凑对白交错 `0.15s–0.45s`，Stage 4 已预留静默反应镜/环境桥接的叙事场放开至 **`1.0s–3.0s`**，`adelay + afade + amix`），对白段自动压低配乐 `-7 dB`，高潮砸点前 2 秒一刀抽空配乐与轰鸣制造 `1–2s` 绝对死寂真空（Audio Drop），仅留单一清晰现实拟音。
+   - **严禁用 Python 正弦波合成假 BGM**；短剧配乐优先调用 `flowmusic`（`Lyria 3.5` 纯器乐 WAV），且提示词**禁用真实作曲家/艺人姓名**（如会触发流式中止 `exit_code: 6` 的人名/片名，由 `scripts/preflight.py` 硬拦截），按 `references/scoring-and-sound-design.md` 的六大第一性原理声学原型编写纯器乐提示词，并通过 `scripts/score_spotting.py` 输出切点梳状滤波 BPM、对白气口地图与 Spot SFX 感知峰值落点；
+   - 剪辑合成标配多 Cue 分幕配乐（`audio_spotting.cues`）、Spot SFX 感知峰值前移对位（`audio_spotting.sfx_cues`，`onset = hit_s - peak_offset_s`）、真 **J-Cut / L-Cut 音轨交错**（紧凑对白交错 `0.15s–0.45s`，Stage 4 已预留静默反应镜/环境桥接的叙事场放开至 **`1.0s–3.0s`**，`adelay + afade + amix`），对白段自动采用 **前瞻 `0.20s` / 回弹 `0.30s` 平滑闪避** + **`2.6 kHz -3.0 dB` 对白频段让位 EQ** + `<32 Hz` 超低频清理，高潮砸点前 2 秒带 `15ms` 防咔哒斜坡抽空配乐与轰鸣制造 `1–2s` 绝对死寂真空（Audio Drop），仅留单一清晰现实拟音；可传 `--export-score-stem` 同步导出纯配乐分轨供 Stage 8 独立听审。
 3. **音频防双源冲突、ASR 口吃自动重试与响度收窄**：
    - 补录/叠加环境音或节拍音（如心电监护滴声、叩门声）前，先检查原片是否已有同类声源，**绝不双路叠加制造错拍**；
    - **原生语音口吃/漏字闭环重试**：对含原生对白的 AI 片段（如 `gemini-omni-1.2-flash` 偶发概率性音节口吃），渲染后用 `gemini-3.5-transcribe` 转写音轨并正则比对连续重复词或吞字漏词，命中即自动触发最多 **3 次重绘**（偶发审核误判则改写中性画面词后重试）；
