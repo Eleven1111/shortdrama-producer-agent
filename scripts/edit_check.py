@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """edit_check.py — 短剧分镜序列剪辑文法与戏剧节奏确定性门禁（纯 Python stdlib，零依赖）。
 
-将香港电影动作与情绪剪辑经验下沉为毫秒级脚本校验，覆盖五类高频剪辑与节奏硬伤：
+将香港电影动作与情绪剪辑经验下沉为毫秒级脚本校验，覆盖七类高频剪辑与节奏硬伤：
   1. 180° 轴线与视线/运动方向匹配（Eyeline & Screen Direction）：
      - 拦截双人对切中不同主体朝向相同（L+L 或 R+R）造成的跨轴穿帮；
      - 拦截连续运动镜中运动方向突反（L->R 紧接 R->L）且无转向/时间跳跃标记。
@@ -20,6 +20,8 @@
   6. 运镜多样性门禁（Camera Grammar Diversity Gate）：
      - 自动识别或读取 `# edit: camera:`（`static` / `push` / `pull` / `rack_focus` / `pan_track` / `multi_cut`）；
      - 拦截连续 ≥2 镜同向直推（`push`）或全片直推占比 `>25%`（≥5 镜时 `>20%`），倒逼交替编排固定机位表演、镜内 2–3 拍切镜、移焦与拉远孤立。
+  7. 机械齐切（0 J-Cut / L-Cut）预警（v5.2）：
+     - 当 `≥4` 镜且显式标注切镜类型（`≥2` 镜声明 `cut_type`/`cut`）却全程 0 处 `j_cut` / `l_cut` / `audio_pre_lap` / `audio_post_lap` 及正文 J/L-Cut 提示时预警。
 
 用法：
   python3 scripts/edit_check.py <shots.md> [--episode-end] [--strict] [--json]
@@ -311,6 +313,7 @@ def parse_editorial_shots(text: str) -> list[dict]:
         s["motion_dir"] = mdir
 
         raw_cut = s["edit"].get("cut_type") or s["edit"].get("cut")
+        s["cut_explicit"] = raw_cut is not None
         s["cut_type"] = _norm_cut_type(str(raw_cut) if raw_cut is not None else None)
         if s["cut_type"] == "time_jump":
             s["time_jump"] = True
@@ -505,6 +508,25 @@ def check_editorial(shots: list[dict], *, episode_end: bool = False) -> dict:
             " —— 严禁将 slow push in 当默认运镜，建议改用固定机位靠表演/光影推进与镜内有动机切镜"
         )
 
+    # 7. Mechanical Hard-Cut / 0 J-Cut & L-Cut Warning (v5.2)
+    explicit_cut_count = sum(1 for s in shots if s.get("cut_explicit"))
+    jl_cuts = sum(
+        1
+        for s in shots
+        if s["cut_type"] in {"j_cut", "l_cut"}
+        or bool((s.get("edit") or {}).get("audio_pre_lap"))
+        or bool((s.get("edit") or {}).get("audio_post_lap"))
+    )
+    has_body_jl = any(
+        re.search(r"(?<![A-Za-z0-9])[JL][- ]?Cut(?![A-Za-z0-9])|声音先入|声画错位", s.get("body", ""), re.I)
+        for s in shots
+    )
+    if len(shots) >= 4 and explicit_cut_count >= 2 and jl_cuts == 0 and not has_body_jl:
+        warnings.append(
+            f"全片 {len(shots)} 镜均采用机械齐切（0 处 J-Cut / L-Cut）"
+            " —— 建议至少在 1–2 处关键转折预留 1–3s J-Cut（先声夺人）或 L-Cut（台词/环境音延展覆盖静默反应镜）"
+        )
+
     return {
         "errors": errors,
         "warnings": warnings,
@@ -515,7 +537,7 @@ def check_editorial(shots: list[dict], *, episode_end: bool = False) -> dict:
             "duration_std_s": dur_std,
             "has_drama_meta": has_drama_meta,
             "impact_beats": sum(1 for s in shots if s["impact_beat"] or s["cut_type"] == "action_overlap"),
-            "jl_cuts": sum(1 for s in shots if s["cut_type"] in {"j_cut", "l_cut"}),
+            "jl_cuts": jl_cuts,
             "camera_moves": sorted({m for m in cam_moves if m}),
             "push_ratio": push_ratio,
         },

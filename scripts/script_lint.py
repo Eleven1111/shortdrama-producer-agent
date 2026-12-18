@@ -7,6 +7,7 @@
 
 覆盖七大剧本高发失效模态（对应 Stage 2 独立剧本读本会门禁）：
   1. AI-ism 黑名单：负向排比（不是X而是Y / 不仅仅是X更是Y）、咨询体抽象词、戏剧性残句、鸡汤式结尾
+  1.5 空洞修辞物理翻译拦截（v5.2）：电影感/大片质感/更有张力/氛围感拉满/情绪爆发/自然过渡等空词 → 附带可观测物理替换公式
   2. 不可拍心理描写：动作行直接写“内心十分愤怒 / 心里盘算着 / 意识到”等摄影机拍不到的词
   3. 反派 RLHF 漂白预警：反派突兀忏悔/自我说教（如“我错了，我不该这么做”）
   4. 纪录片解说腔与报幕式对白预警：上帝视角新闻播音旁白、人物替旁白念案情摘要（“正如你所知 / 好在……全重置了”）
@@ -42,6 +43,30 @@ CHICKEN_SOUP_RE = re.compile(
     r"(?:这(?:个故事)?告诉我们|归根结底|人生(?:就是|本就)如此|真正的(?:爱|强者|赢家|成长)|或许这就是命运)"
     r"|\b(?:in\s+the\s+end,?\s+(?:we\s+all\s+learn|true\s+strength|love\s+conquers))\b",
     re.I,
+)
+
+# 1.5 Empty cinematic rhetoric -> observable physical translation hints (v5.2)
+EMPTY_RHETORIC_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
+    (
+        re.compile(r"(?:更有)?电影感|大片质感|高级感"),
+        "空间透视 + 实用光源光比 + 色彩层次 + 单一有动机运镜",
+    ),
+    (
+        re.compile(r"(?:更有|更具|极具)张力|紧张刺激|气氛(?:特别|非常|很|十分|极其|格外)?压抑"),
+        "信息差微动作 + 景别压缩 + 配乐静音留单一拟音",
+    ),
+    (
+        re.compile(r"氛围感(?:拉满|十足)?|很有感觉|震撼人心"),
+        "物理媒介（雨/雾/反光）+ 实用光源 + 环境底噪",
+    ),
+    (
+        re.compile(r"情绪爆发|大惊失色"),
+        "失控微动作 + 道具物理状态（如揉皱纸张/撞门框/僵直停顿）",
+    ),
+    (
+        re.compile(r"自然过渡|丝滑转场"),
+        "1–3s J/L-Cut 声桥 + 动作中段硬切",
+    ),
 )
 
 UNFILMABLE_PSYCH_RE = re.compile(
@@ -377,6 +402,17 @@ def lint_script(text: str, *, mode: str = "generic") -> dict:
             f"结尾命中鸡汤式主题升华（`{m_soup.group(0)}`）—— 遵循晚进早出，切在冲突/反应瞬间"
         )
 
+    # 1.5 Empty cinematic rhetoric with physical translation guidance (v5.2)
+    rhetoric_hits: list[str] = []
+    for pat, hint in EMPTY_RHETORIC_RULES:
+        hits = [m.group(0) for m in pat.finditer(text)]
+        if hits:
+            rhetoric_hits.extend(hits)
+            uniq = " / ".join(dict.fromkeys(hits[:3]))
+            warnings.append(
+                f"命中空洞修辞词（`{uniq}`）—— 必须翻译为可观测物理指令：{hint}"
+            )
+
     # 2. Unfilmable internal psychology
     psych_hits = [m.group(0) for m in UNFILMABLE_PSYCH_RE.finditer(text)]
     if psych_hits:
@@ -504,6 +540,7 @@ def lint_script(text: str, *, mode: str = "generic") -> dict:
             "dialogue_cjk_chars": total_cjk_dlg,
             "narration_cjk_chars": narration_cjk_chars,
             "narration_ratio": narration_ratio,
+            "empty_rhetoric_hits": len(rhetoric_hits),
             "telegraph_hits": len(telegraph_hits),
             "over_15_char_sentences": len(long_sentences),
             "shot_sizes_found": shot_sizes,

@@ -43,6 +43,18 @@ MONTH_LABEL_RE = re.compile(r"(?:^|[\s·•\-/,(])(十二|十一|十|[一二三�
 REL_MONTH_RE = re.compile(r"(十二|十一|十|[一二三四五六七八九两]|\d+)\s*个月([前后])")
 VERSION_TOKEN_RE = re.compile(r"(?:^|[_/.-])(v\d+)(?:$|[_/.-])", re.I)
 
+# 2026-12 retired / deprecated video models blacklist (v5.2)
+RETIRED_MODEL_RE = re.compile(
+    r"^(?:openai[-_/ ]?)?sora(?:[-_ ]?2(?:[-_ ]?pro)?)?$"
+    r"|^(?:runway[-_/ ]?)?(?:gen[-_ ]?(?:2|3(?:[-_ ]?alpha)?(?:[-_ ]?turbo)?)|act[-_ ]?one)$"
+    r"|^(?:google[-_/ ]?)?veo[-_ ]?(?:2(?:\.0)?(?:[-_ ]?generate[-_ ]?\d+)?|3\.0(?:[-_ ]?generate[-_ ]?\d+)?|3\.1(?:[-_ ]?generate)?[-_ ]?preview)$"
+    r"|^(?:gemini[-_/ ]?)?omni[-_ ]?1\.1(?:[-_ ]?flash)?$"
+    r"|^kling[-_ ]?(?:1\.[056]|2\.[01])(?:[-_ ]?(?:master|pro|std|standard|turbo))?$"
+    r"|^seedance[-_ ]?1\.5(?:[-_ ]?pro)?$"
+    r"|^(?:minimax[-_/ ]?)?hailuo[-_ ]?(?:01|2\.[03])(?:[-_ ]?(?:fast|pro|std|live))?$",
+    re.I,
+)
+
 
 def _zh_or_int(tok: str) -> int | None:
     tok = tok.strip()
@@ -296,27 +308,41 @@ def check_prerender_stage(
     if isinstance(manifest.get("timeline_anchors"), list):
         errors.extend(check_calendar_anchors(manifest["timeline_anchors"]))
 
-    # 4. Backend duration & aspect ratio bounds + Corner badge block + Editorial grammar
+    # 4. Backend retired-model blacklist, duration & aspect ratio bounds + Corner badge block + Editorial grammar
+    for field_name in ("backend", "model"):
+        val = str(meta.get(field_name) or "").strip()
+        if val and RETIRED_MODEL_RE.match(val):
+            errors.append(
+                f"已停用/退市模型硬阻断: meta.{field_name}=`{val}` —— 请迁移至在役主力模型（见 references/dialects/other-models.md）"
+            )
+
     durations: list[float] = []
     cam_moves: list[str | None] = []
     for sh in shots:
         sid = sh.get("id") or "?"
+        shot_backend = str(sh.get("backend") or backend).lower()
+        for field_name in ("backend", "model"):
+            sval = str(sh.get(field_name) or "").strip()
+            if sval and RETIRED_MODEL_RE.match(sval):
+                errors.append(
+                    f"镜 {sid}: 已停用/退市模型硬阻断（{field_name}=`{sval}`）—— 禁止路由退役接口"
+                )
         dur = sh.get("duration")
         ratio = str(sh.get("aspect_ratio") or meta.get("aspect_ratio") or "9:16")
         if dur is not None:
             dval = float(dur)
             durations.append(dval)
             b_mode = str(sh.get("mode") or "").lower()
-            if backend in {"flow", "omni"}:
+            if shot_backend in {"flow", "omni"}:
                 hi = 10.0 if b_mode in {"fl2v", "extend"} else 15.0
                 if dval < 3.0 or dval > hi:
-                    errors.append(f"镜 {sid}: {backend}({b_mode or 'default'}) 时长 {dval}s 越界（允许 3–{int(hi)}s）")
+                    errors.append(f"镜 {sid}: {shot_backend}({b_mode or 'default'}) 时长 {dval}s 越界（允许 3–{int(hi)}s）")
                 if ratio not in {"16:9", "9:16"}:
-                    errors.append(f"镜 {sid}: {backend} 不支持画幅 `{ratio}`（仅 16:9 / 9:16）")
-            elif backend == "h3":
+                    errors.append(f"镜 {sid}: {shot_backend} 不支持画幅 `{ratio}`（仅 16:9 / 9:16）")
+            elif shot_backend == "h3":
                 if dval < 5.0 or dval > 15.0:
                     errors.append(f"镜 {sid}: MiniMax H3 时长 {dval}s 越界（允许 5–15s）")
-            elif backend == "seedance":
+            elif shot_backend == "seedance":
                 if dval < 4.0 or dval > 30.0:
                     errors.append(f"镜 {sid}: Seedance 时长 {dval}s 越界（允许 4–30s）")
 
@@ -361,7 +387,12 @@ def check_prerender_stage(
                 "scale_explicit": ed.get("scale") is not None,
                 "facing": ed.get("facing"),
                 "motion_dir": ed.get("motion_dir"),
-                "cut_type": ed.get("cut_type") or "hard_cut",
+                "cut_explicit": (ed.get("cut_type") is not None or ed.get("cut") is not None),
+                "cut_type": edit_check._norm_cut_type(
+                    str(ed.get("cut_type") if ed.get("cut_type") is not None else ed.get("cut"))
+                    if (ed.get("cut_type") is not None or ed.get("cut") is not None)
+                    else None
+                ),
                 "subject": str(ed.get("subject") or "").lower(),
                 "impact_beat": bool(ed.get("impact_beat")),
                 "axis_reset": bool(ed.get("axis_reset")),

@@ -40,7 +40,7 @@
    - 自然 180° 快门运动模糊（`natural 180-degree shutter cadence`）
    - 方位以镜头为准（`All left/right = FROM CAMERA`）
    - 多镜头显式时间码（`0.0s–5.0s` / `HARD CUT at 5.0s`）
-4. **声纹锁定**：Seedance 2.5 支持最多 10 个音频参考槽（`@Audio N`），有声多镜短剧优先绑定角色干声样本（Voice Rung 1）。
+4. **声纹锁定与参考图纪律**：Seedance 2.5 支持最多 10 个音频参考槽（`@Audio N`），有声多镜短剧优先绑定角色干声样本（Voice Rung 1）；视频参考槽实操建议限 **4–5 个核心纯净单人/单景参考图**，**忌把多视图拼图整张传入防双胞胎重影**；强情绪特写加负面约束 `normal human eyes, no glowing pupils` 防瞳孔异常发光。
 5. **禁抄源语料指纹**：严禁混入 `British spelling`、`Nothing modern beyond 2011`、源项目人名或地名。
 
 ---

@@ -83,13 +83,17 @@ REQUIRED_PHRASES = {
         (r'Color Script', '色彩剧本潜台词'),
     ],
     'references/narrative-blueprints.md': [
+        (r'四大第一性原理叙事开关', '四大第一性原理叙事开关与类型旋钮路由表'),
+        (r'False Confirmation', '顺向验证陷阱高概念反转四拍'),
         (r'Story & Subtext Gate', '纯叙事与潜台词前置门禁'),
         (r'Zero-Context Viewer Test', '零背景盲读测试'),
     ],
     'references/story-and-dialogue-craft.md': [
         (r'尺度防火墙', 'Stage 1–2 与 Stage 4 尺度防火墙'),
+        (r'去修辞化强制物理翻译表', '空洞修辞物理翻译字典'),
         (r'观众认知曲线', '观众认知曲线与结局反转审计'),
         (r'台词即行动', '台词即行动 IR 落笔法'),
+        (r'IF-THEN 外科手术表', '剧本平庸病 IF-THEN 外科手术表'),
         (r'prep_script_review\.py', '双盲推敲预检工具契约'),
         (r'Scene-to-Shot', 'Stage 2 到 Stage 4 多镜桥接律'),
     ],
@@ -97,6 +101,7 @@ REQUIRED_PHRASES = {
         (r'Unified Dramatic Unit', 'AI 戏剧单元切镜律'),
         (r'Elide Transit', 'AI 运动物理剪辑省略律'),
         (r'Stillness Anchor', '克制微表演 90% 静止锚协议'),
+        (r'四轨声音前置协议', 'Stage 4 四轨声景与 1–3s J/L-Cut 前置协议'),
     ],
     'references/continuity-av-protocol.md': [
         (r'Voice Rung 1', '声纹锁 Rung 1'),
@@ -105,6 +110,7 @@ REQUIRED_PHRASES = {
         (r'未揭示态 Start Frame', '首帧零剧透与风控降级协议'),
         (r'Asset SSOT', '核心道具/环境母板锁'),
         (r'一角一音色', '多角色配音一角一音色硬绑定'),
+        (r'五维低成本降维止损矩阵', '五维降维与单镜 3 次硬止损协议'),
     ],
     'references/dialects/gemini-omni.md': [
         (r'gemini-omni-1\.2-flash', 'Omni 1.2 版本对齐'),

@@ -26,7 +26,7 @@
 1. **局部闪现 AI 乱码/水印**：若仅局部区域在短时段内闪现乱码或伪影，优先从**同镜相邻干净帧**裁取补丁做羽化静态 `overlay` 并 `-c:a copy`（无痕且不损原声），优于会糊画面的 `delogo` 与高成本整条重抽。
 2. **电影级真配乐与 J/L-Cut 声画错位**：
    - **严禁用 Python 正弦波合成假 BGM**；短剧配乐优先调用 `flowmusic`（`Lyria 3.5` 纯器乐 WAV），且提示词**禁用真实作曲家/艺人姓名**（如 Hans Zimmer / Trent Reznor 会触发流式中止 `exit_code: 6`），只写纯器乐编排与情绪推进；
-   - 剪辑合成标配真 **J-Cut / L-Cut 音轨交错**（`0.15s–0.45s` `adelay + afade + amix`），对白段自动压低配乐 `-7 dB`，高潮砸点（如砸键/撞门）制造 `1–2s` 一刀抽空的绝对死寂真空。
+   - 剪辑合成标配真 **J-Cut / L-Cut 音轨交错**（紧凑对白交错 `0.15s–0.45s`，Stage 4 已预留静默反应镜/环境桥接的叙事场放开至 **`1.0s–3.0s`**，`adelay + afade + amix`），对白段自动压低配乐 `-7 dB`，高潮砸点前 2 秒一刀抽空配乐与轰鸣制造 `1–2s` 绝对死寂真空（Audio Drop），仅留单一清晰现实拟音。
 3. **音频防双源冲突、ASR 口吃自动重试与响度收窄**：
    - 补录/叠加环境音或节拍音（如心电监护滴声、叩门声）前，先检查原片是否已有同类声源，**绝不双路叠加制造错拍**；
    - **原生语音口吃/漏字闭环重试**：对含原生对白的 AI 片段（如 `gemini-omni-1.2-flash` 偶发概率性音节口吃），渲染后用 `gemini-3.5-transcribe` 转写音轨并正则比对连续重复词或吞字漏词，命中即自动触发最多 **3 次重绘**（偶发审核误判则改写中性画面词后重试）；
@@ -41,6 +41,6 @@
    - 运行 `python3 scripts/audit_pack.py final.mp4 --out-dir audit_pack --manifest production_manifest.json --ledger final_timeline_ledger.json`，自动生成：① **物理探针 `physical_probes.json`**（SHA256 / CFR / 音画尾差 / 响度与削波 / `cropdetect` 黑边 / `freezedetect >2s` / `blackdetect` 闪黑 / `voice_cast_check` / `audio_dropouts`）；② **实体聚类高清横排对比图**（按 `refs` 分组产出 `qa_char_*.png`、`qa_prop_*.png`、`qa_loc_*.png` + `[REF]` 首格，及全片总览 `qa_all_shots_hd.png`）；③ **两段式精准 Seek 切点对照图**（`cuts/cut_NN_pair_*.png`，规避 `-0.04s` 关键帧四舍五入假对齐）；④ **对抗式盲审 Prompt 模板 `blind_audit_prompt.md`** 与 `audit_verdict_template.json`。
 3. **强制独立盲审与分级外科修复环（零自审放行）**：
    - 将 `audit_pack` 交由**全新无上下文独立多模态子代理**按 C1–C5（技术响度 / 跨镜实体 / 时间线声线 / 音画切点 / 画面洁净零角标）对抗盲审，产出 `audit_verdict.json`（含 `independent_auditor: true` 与精确 `video_sha256`）。
-   - 若判 **`FAIL`**：严格按序走**分级修复**——① **Tier 1 零算力本地修补**（局部干净帧 `overlay` / 裁掉 >2s 静帧 / 改坏字卡 / 重换单句 TTS / 改 `timeline_ledger` 重混母带，成本 = 0 GPU）；② **Tier 2 定向单镜补拍**（仅重抽确认崩坏的 1–3 条镜头）；修复重装后**必须把新版与改动摘要交回同一独立审片子代理做差异复审（Diff Re-Audit）**并更新最新 `video_sha256`，严禁无复审直接改完发货。
+   - 若判 **`FAIL`**：严格按序走**分级修复 + 五维降维止损**（详见 `references/continuity-av-protocol.md` §三.4）——① **Tier 1 零算力本地修补**（局部干净帧 `overlay` / 截留崩坏前的干净前段如前 3s 直接切镜 / 裁掉 >2s 静帧 / 改坏字卡 / 重换单句 TTS / 改 `timeline_ledger` 重混母带，成本 = 0 GPU）；② **Tier 2 定向单镜补拍**（仅重抽确认崩坏的 1–3 条镜头，严守单镜 3 次硬止损与结果态/遮挡/首尾帧降维）；修复重装后**必须把新版与改动摘要交回同一独立审片子代理做差异复审（Diff Re-Audit）**并更新最新 `video_sha256`，严禁无复审直接改完发货。
 4. **Stage 9 交付门禁与资源停机收口**：
    - 执行 `python3 scripts/preflight.py --stage deliver --manifest production_manifest.json --video final.mp4 --verdict audit_verdict.json`，核验 `PASS` + `0 CRITICAL` + 实际成片 `SHA256` 完全匹配 + `active_gpu_sessions == 0` & `active_autopilot_jobs == 0`，全部绿灯后方可交付终片。连载竖屏剧批量导出前，叠加平台透明安全区蒙版抽检暗场噪点与 UI 遮挡。
