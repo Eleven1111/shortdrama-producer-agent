@@ -369,17 +369,8 @@ def generate_audit_pack(
     extra_cuts: list[float] | None = None,
     delta: float = 0.12,
 ) -> dict:
-    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
-        raise RuntimeError("需要本机安装 ffmpeg 与 ffprobe")
     if not video_path.is_file():
         raise FileNotFoundError(f"待审视频不存在: {video_path}")
-
-    out_dir.mkdir(parents=True, exist_ok=True)
-    frames_dir = out_dir / "frames"
-    cuts_dir = out_dir / "cuts"
-    frames_dir.mkdir(exist_ok=True)
-    cuts_dir.mkdir(exist_ok=True)
-
     for path in (manifest_path, ledger_path):
         if path is not None and not path.is_file():
             raise FileNotFoundError(path)
@@ -393,6 +384,14 @@ def generate_audit_pack(
     if ledger and manifest_path and ledger.get("manifest_sha256"):
         if ledger["manifest_sha256"] != _sha256_file(manifest_path):
             raise ValueError("合成清单 SHA256 与时间轴不符")
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        raise RuntimeError("需要本机安装 ffmpeg 与 ffprobe")
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    frames_dir = out_dir / "frames"
+    cuts_dir = out_dir / "cuts"
+    frames_dir.mkdir(exist_ok=True)
+    cuts_dir.mkdir(exist_ok=True)
     media = _probe_media(video_path)
     loudness = _probe_loudness(video_path)
     segs, cuts, card_wins, sil_wins, hold_wins = _segments_from_inputs(media["duration_s"], manifest, ledger)
