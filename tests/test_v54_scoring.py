@@ -3,12 +3,17 @@
 """v5.4.0 电影级配乐、点乐拟合与心理声学混音回归测试（含真实 FFmpeg 端到端与反相负控）。"""
 from __future__ import annotations
 
+import importlib.util
 import json
 import pathlib
+import shutil
 import subprocess
 import sys
 
 import pytest
+
+HAS_FFMPEG = bool(shutil.which("ffmpeg") and shutil.which("ffprobe"))
+HAS_PIL = importlib.util.find_spec("PIL") is not None
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -114,6 +119,7 @@ def test_preflight_blocks_bad_cues_and_composer_leak(tmp_path: pathlib.Path) -> 
     assert "Spot SFX hit1" in errs
 
 
+@pytest.mark.skipif(not (HAS_FFMPEG and HAS_PIL), reason="requires ffmpeg, ffprobe and Pillow")
 def test_assemble_multicue_sfx_smooth_duck_ebu_r128_and_stem_export(tmp_path: pathlib.Path) -> None:
     vdir = tmp_path / "videos"
     adir = tmp_path / "audio"
@@ -188,6 +194,7 @@ def test_assemble_multicue_sfx_smooth_duck_ebu_r128_and_stem_export(tmp_path: pa
     assert ledger["audio_true_peak_dbtp"] == res["audio_true_peak_dbtp"]
 
 
+@pytest.mark.skipif(not HAS_FFMPEG, reason="requires ffmpeg and ffprobe")
 def test_audit_pack_ebu_r128_and_mono_fold_probe(tmp_path: pathlib.Path) -> None:
     normal_mp4 = tmp_path / "normal.mp4"
     _make_video(normal_mp4, dur_s=2.0, freq=440)
