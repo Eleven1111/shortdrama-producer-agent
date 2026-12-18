@@ -24,6 +24,8 @@ HERE = pathlib.Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
+import assemble
+import audit_evidence
 import edit_check  # noqa: E402
 import prep_script_review  # noqa: E402
 import script_lint  # noqa: E402
@@ -254,6 +256,20 @@ def check_prerender_stage(
     medium = str(meta.get("medium") or "drama").lower()
     backend = str(meta.get("backend") or "flow").lower()
 
+    durations = []
+    try:
+        plan = assemble.build_cinema_plan(manifest, manifest_dir)
+        for item in plan["items"]:
+            if item["kind"] == "shot":
+                durations.append(assemble.planned_duration(item, plan["fps"]))
+        for entry in [*(s.get("editorial") or {} for s in shots), *(manifest.get("timeline") or [])]:
+            if "target_duration_s" in entry:
+                target = entry["target_duration_s"]
+                if type(target) not in (int, float) or not 0 < target < float("inf"):
+                    errors.append("target_duration_s 必须为有限正数")
+    except (TypeError, ValueError, OverflowError) as exc:
+        errors.append(f"剪辑计划无效: {exc}")
+
     # 1. Voice cast lock (when cast or shot dialogue exists)
     voice_items = _flatten_voice_entries(manifest)
     if voice_items:
@@ -316,7 +332,6 @@ def check_prerender_stage(
                 f"已停用/退市模型硬阻断: meta.{field_name}=`{val}` —— 请迁移至在役主力模型（见 references/dialects/other-models.md）"
             )
 
-    durations: list[float] = []
     cam_moves: list[str | None] = []
     for sh in shots:
         sid = sh.get("id") or "?"
@@ -331,7 +346,6 @@ def check_prerender_stage(
         ratio = str(sh.get("aspect_ratio") or meta.get("aspect_ratio") or "9:16")
         if dur is not None:
             dval = float(dur)
-            durations.append(dval)
             b_mode = str(sh.get("mode") or "").lower()
             if shot_backend in {"flow", "omni"}:
                 hi = 10.0 if b_mode in {"fl2v", "extend"} else 15.0
@@ -486,8 +500,21 @@ def check_deliver_stage(
             f"成片 SHA256 不一致（审片针对 {expected_sha[:12]}…，实际文件为 {actual_sha[:12]}…）—— 改片后必须触发同子代理差异复审"
         )
 
+    strict = bool((manifest or {}).get("audit_policy") or verdict_data.get("audit_policy")
+                  or verdict_data.get("probes_sha256"))
+    probes_path = verdict_path.parent / "physical_probes.json"
+    if not strict and probes_path.is_file():
+        strict = "cut_review" in json.loads(probes_path.read_bytes())
+    if strict:
+        errors.extend(audit_evidence.verify_evidence(verdict_data, verdict_path.parent, actual_sha, manifest))
+    else:
+        warnings.append("旧版裁决仅验证基本结果，未核查逐项终审证据")
     teardown = verdict_data.get("teardown") or (manifest or {}).get("teardown")
-    if isinstance(teardown, dict):
+    if strict and (not isinstance(teardown, dict) or any(
+        type(teardown.get(k)) is not int for k in ("active_gpu_sessions", "active_autopilot_jobs")
+    )):
+        errors.append("交付需明确记录 GPU 会话与后台任务剩余数量")
+    elif isinstance(teardown, dict):
         gpu = int(teardown.get("active_gpu_sessions") or 0)
         auto = int(teardown.get("active_autopilot_jobs") or 0)
         if gpu != 0:

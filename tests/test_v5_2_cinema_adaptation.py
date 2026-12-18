@@ -3,6 +3,7 @@
 """v5.2 电影级改编、去修辞物理翻译、机械齐切预警与退役模型硬阻断回归及变异测试。"""
 from __future__ import annotations
 
+import json
 import pathlib
 import subprocess
 import sys
@@ -176,4 +177,5 @@ def test_v5_2_validate_structure_passes():
         check=False,
     )
     assert proc.returncode == 0, proc.stdout + "\n" + proc.stderr
-    assert "v5.2.0" in proc.stdout
+    version = json.loads((ROOT / "manifest.json").read_text())["version"]
+    assert f"v{version}" in proc.stdout

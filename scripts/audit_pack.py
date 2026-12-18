@@ -29,6 +29,8 @@ HERE = pathlib.Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
+import audit_evidence
+import dialogue_sync
 import cut_audit_frames  # noqa: E402
 import voice_cast_check  # noqa: E402
 
@@ -109,7 +111,7 @@ def _probe_cropdetect(video_path: pathlib.Path, sample_times: list[float], width
         proc = subprocess.run(
             [
                 "ffmpeg", "-y", "-ss", f"{coarse:.4f}", "-i", str(video_path),
-                "-ss", f"{fine:.4f}", "-frames:v", "1", "-vf", "cropdetect=24:16:0",
+                "-ss", f"{fine:.4f}", "-frames:v", "1", "-vf", "cropdetect=18:2:0",
                 "-f", "null", "-",
             ],
             capture_output=True, text=True, check=False,
@@ -360,14 +362,31 @@ def generate_audit_pack(
     frames_dir.mkdir(exist_ok=True)
     cuts_dir.mkdir(exist_ok=True)
 
+    for path in (manifest_path, ledger_path):
+        if path is not None and not path.is_file():
+            raise FileNotFoundError(path)
     manifest = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path and manifest_path.is_file() else None
     manifest_dir = manifest_path.parent if manifest_path else video_path.parent
     ledger = json.loads(ledger_path.read_text(encoding="utf-8")) if ledger_path and ledger_path.is_file() else None
 
     sha = _sha256_file(video_path)
+    if ledger_path and (not ledger or ledger.get("video_sha256") != sha or not ledger.get("segments")):
+        raise ValueError("时间轴缺失或成片 SHA256 不符，不可复用旧审片数据")
+    if ledger and manifest_path and ledger.get("manifest_sha256"):
+        if ledger["manifest_sha256"] != _sha256_file(manifest_path):
+            raise ValueError("合成清单 SHA256 与时间轴不符")
     media = _probe_media(video_path)
     loudness = _probe_loudness(video_path)
     segs, cuts, card_wins, sil_wins, hold_wins = _segments_from_inputs(media["duration_s"], manifest, ledger)
+    if ledger and "frame_count" in ledger:
+        cursor = 0
+        for idx, seg in enumerate(segs):
+            if seg["index"] != idx or seg["start_frame"] != cursor or seg["end_frame"] <= cursor:
+                raise ValueError("时间轴帧区间不连续")
+            cursor = seg["end_frame"]
+        if (cursor != ledger["frame_count"] or abs(media["fps_avg"] - ledger["fps"]) > .001
+                or round(media["video_duration_s"] * ledger["fps"]) != cursor):
+            raise ValueError("时间轴帧数或帧率与成片不一致")
     if extra_cuts:
         cuts = sorted(set(cuts + extra_cuts))
 
@@ -408,11 +427,11 @@ def generate_audit_pack(
     auto_flags: list[dict] = []
     if media["vfr_detected"]:
         auto_flags.append({"severity": "CRITICAL", "code": "VFR_DETECTED", "detail": f"fps_r={media['fps_r']} vs fps_avg={media['fps_avg']}"})
-    if media["av_skew_ms"] is not None and media["av_skew_ms"] > 100.0:
+    if media["av_skew_ms"] is not None and media["av_skew_ms"] > 20.0:
         auto_flags.append({"severity": "CRITICAL", "code": "AV_SKEW", "detail": f"av_skew_ms={media['av_skew_ms']}"})
     if loudness["clipping_detected"]:
         auto_flags.append({"severity": "CRITICAL", "code": "AUDIO_CLIPPING", "detail": f"max_db={loudness['max_db']} > -0.8 dBFS"})
-    if loudness["silent_master"]:
+    if loudness["silent_master"] and not (manifest or {}).get("meta", {}).get("intentional_silence"):
         auto_flags.append({"severity": "CRITICAL", "code": "SILENT_MASTER", "detail": f"mean_db={loudness['mean_db']}"})
     if crop_probe["letterbox_detected"]:
         auto_flags.append({"severity": "CRITICAL", "code": "LETTERBOX_BARS", "detail": f"median_crop={crop_probe['median_crop']} vs {crop_probe['frame_size']}"})
@@ -427,6 +446,38 @@ def generate_audit_pack(
     if voice_report and voice_report["errors"]:
         for ve in voice_report["errors"]:
             auto_flags.append({"severity": "CRITICAL", "code": "VOICE_CAST_ERROR", "detail": ve})
+
+    cut_review = audit_evidence.review_cut(manifest or {}, segs, media["fps_avg"])
+    # Keep internal changes visible even if the middle frame is flawless.
+    for check in cut_review["state_checks"]:
+        seg = segs[check["index"]]
+        if "start_frame" not in seg:
+            continue
+        frames = seg["end_frame"] - seg["start_frame"]
+        if frames < 1:
+            raise ValueError("时间轴片段不足一帧")
+        count = min(frames, 24, max(3, round(seg["duration_s"] * 4)))
+        samples = sorted({round(i * (frames-1) / max(1, count-1)) for i in range(count)})
+        select = "+".join(f"eq(n,{i})" for i in samples)
+        path = out_dir / f"motion_{check['index']:03d}.jpg"
+        start = seg["start_frame"] / ledger["fps"]
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{start:.8f}", "-i", str(video_path),
+                        "-vf", f"select='{select}',scale=400:-2,tile=4x{(count+3)//4}:nb_frames={count}",
+                        "-frames:v", "1", "-q:v", "2", str(path)], check=True)
+        check["strip"] = path.name
+        check["frames"] = [seg["start_frame"] + i for i in samples]
+    for message in (ledger or {}).get("warnings", []):
+        auto_flags.append({"severity": "WARN", "code": "ASSEMBLY", "detail": message})
+    sync = dialogue_sync.check_sync(video_path, segs)
+    for row in sync:
+        if row["status"] == "inconclusive":
+            auto_flags.append({"severity": "WARN", "code": "SYNC_UNCERTAIN", "detail": str(row)})
+        elif abs(row["offset_ms"]) > 120:
+            auto_flags.append({"severity": "CRITICAL", "code": "DIALOGUE_DRIFT", "detail": str(row)})
+    if cut_review["reconsider_full_takes"]:
+        auto_flags.append({"severity": "WARN", "code": "WHOLE_TAKES", "detail": "逐段复核入出点和保留理由"})
+    for miss in cut_review["timing_misses"]:
+        auto_flags.append({"severity": "WARN", "code": "CUT_TARGET", "detail": str(miss)})
 
     # Entity-grouped HD comparison matrices
     matrices: list[str] = []
@@ -493,6 +544,10 @@ def generate_audit_pack(
         "video": str(video_path),
         "video_sha256": sha,
         "media": media,
+        "ledger_verified": bool(ledger and manifest and ledger.get("manifest_sha256") and ledger.get("frame_count")),
+        "manifest_hash": audit_evidence.manifest_hash(manifest),
+        "cut_review": cut_review,
+        "dialogue_sync": sync,
         "loudness": loudness,
         "cropdetect": crop_probe,
         "freezes_over_2s": freezes,
@@ -506,14 +561,7 @@ def generate_audit_pack(
     }
     (out_dir / "physical_probes.json").write_text(json.dumps(probes, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
-    verdict_tpl = {
-        "video_sha256": sha,
-        "independent_auditor": True,
-        "verdict": "PASS | FAIL",
-        "critical_count": 0,
-        "repair_tier": "none | tier1_local | tier2_targeted_reroll",
-        "defects": [],
-    }
+    verdict_tpl = audit_evidence.verdict_template(probes, out_dir / "physical_probes.json")
     (out_dir / "audit_verdict_template.json").write_text(
         json.dumps(verdict_tpl, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
@@ -521,6 +569,9 @@ def generate_audit_pack(
     prompt_md = f"""# 对抗式独立多模态盲审任务（§5 C1–C5 Defect Hunter）
 
 你是一位**与作者完全隔离的冷酷成片质量审计员**。你的职责不是夸赞“整体不错”，而是**找齐所有破坏观众沉浸感的技术硬伤、跨镜穿帮与封装缺陷**——放过任意 CRITICAL 缺陷即视为审片失职。
+
+## 第一遍只给终版视频
+先独立通看，不读剧本、分镜或作者解释。用 viewer 复述因果、人物做的选择与后果，指出最难理解或最有力的瞬间。非剧情作品描述意图和观看体验。记录后才打开证据包。
 
 ## 必查证据清单（全部逐张读图核验）
 1. 物理探针：`physical_probes.json`（先逐条核对 `auto_flags`、`loudness`、`cropdetect`、`freezes_over_2s`、`black_flashes`、`audio_dropouts`）
@@ -535,8 +586,15 @@ def generate_audit_pack(
 - **C4 音画与切点**：音画尾差超限、切点突兀穿帮、说话时闭嘴或闭嘴时张嘴。
 - **C5 画面洁净度**：剧情/动画片画面角落禁止出现新闻式半透明角标框/色条或 AI 水印/乱码。
 
+## 第二遍逐项填写 evidence，使用片中 MM:SS 和独立观察
+- editing 核对节奏、无新增信息的重复解释、决定发生时是否看见反应。cut_decisions 对照 cut_review.decisions 和 timing_misses，说明为何保留整段或偏离计划，不能机械切短。
+- continuity 核对同一时空回切时的站位、姿态和物件归属。逐条 state_序号 回看对应片段，逐帧查交互和数值变化。expected 是声明，须对照画面、台词和字卡。
+- sound 复听终版混音，逐条 native_序号 单听 cut_review.native_audio 的 file 再听同位置混音，检查残留语音、串音与重复拟音。识别无结果也要听。
+- dialogue_sync 逐条复核配音样本与字幕、可见口型。偏差只度量配音与排程，inconclusive 必须人工复听。picture 检查构图、遮挡和画面缺陷。
+- 无法确认时保留 PENDING。CRITICAL 必须修复后重跑。只有独立审片完成才填写 independent_auditor=true。核实 teardown 中 active_gpu_sessions 和 active_autopilot_jobs 的实数。
+
 ## 裁决输出格式（写入 `audit_verdict.json`）
-严格填写 `audit_verdict_template.json` 中的字段，务必保留 `video_sha256: "{sha}"` 与 `independent_auditor: true`；若发现任意 CRITICAL 缺陷，`verdict` 必须为 `"FAIL"` 且给出 `repair_tier`（`tier1_local` 零算力修补 vs `tier2_targeted_reroll` 仅重抽 1–3 条崩坏镜）。
+严格填写 `audit_verdict_template.json` 中的字段，保留 `video_sha256: "{sha}"` 和探针摘要，与 physical_probes.json 同目录保存；若发现任意 CRITICAL 缺陷，`verdict` 必须为 `"FAIL"` 且给出 `repair_tier`（`tier1_local` 零算力修补 vs `tier2_targeted_reroll` 仅重抽 1–3 条崩坏镜）。
 """
     (out_dir / "blind_audit_prompt.md").write_text(prompt_md, encoding="utf-8")
 

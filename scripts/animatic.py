@@ -18,6 +18,11 @@ import shutil
 import subprocess
 import sys
 
+if __package__:
+    from . import assemble
+else:
+    import assemble
+
 
 def _find_font(size: int, light: bool = False):
     from PIL import ImageFont  # type: ignore
@@ -113,10 +118,11 @@ def build_animatic_plan(
     manifest: dict,
     manifest_dir: pathlib.Path,
     *,
-    fps: int = 24,
+    fps: int | None = None,
     width: int | None = None,
     height: int | None = None,
 ) -> dict:
+    fps = fps or int(manifest.get("fps") or 24)
     shots = manifest.get("shots") or []
     if not shots:
         raise ValueError("production_manifest.json 中 shots 为空")
@@ -127,24 +133,7 @@ def build_animatic_plan(
     w = width or default_w
     h = height or default_h
 
-    shots_by_id = {s["id"]: s for s in shots if s.get("id")}
-    cards_by_id = {c["id"]: c for c in (manifest.get("cards") or []) if isinstance(c, dict) and c.get("id")}
-
-    raw_timeline = manifest.get("timeline")
-    seq: list[dict] = []
-    if isinstance(raw_timeline, list) and raw_timeline:
-        for item in raw_timeline:
-            if isinstance(item, dict) and item.get("id"):
-                seq.append(item)
-    else:
-        for s in shots:
-            ed = s.get("editorial") or {}
-            if ed.get("interstitial_before"):
-                cid = f"card_pre_{s['id']}"
-                cards_by_id[cid] = {"id": cid, "kind": "breath", "text": ed["interstitial_before"], "duration_s": 1.0}
-                seq.append({"kind": "card", "id": cid})
-            seq.append({"kind": "shot", "id": s["id"]})
-
+    seq = assemble.build_cinema_plan(manifest, manifest_dir, fps=fps)["items"]
     segments: list[dict] = []
     audio_events: list[dict] = []
     t_cursor = 0.0
@@ -154,8 +143,8 @@ def build_animatic_plan(
         kind = entry.get("kind", "shot")
         eid = entry["id"]
         if kind == "card":
-            c = cards_by_id.get(eid, {"id": eid, "text": eid, "duration_s": 1.0})
-            dur = float(entry.get("dur") or c.get("duration_s") or 1.0)
+            c = entry["card"]
+            dur = assemble.planned_duration(entry, fps)
             segments.append({
                 "index": idx,
                 "kind": "card",
@@ -171,11 +160,9 @@ def build_animatic_plan(
             t_cursor += dur
             continue
 
-        sh = shots_by_id.get(eid)
-        if not sh:
-            continue
+        sh = entry["shot"]
         ed = sh.get("editorial") or {}
-        dur = float(entry.get("dur") or sh.get("duration") or ed.get("effective_duration_s") or 4.0)
+        dur = assemble.planned_duration(entry, fps)
         sf_path = _resolve_path(sh.get("start_frame"), manifest_dir)
         dlg_list = sh.get("dialogue") or []
         sub_preview = " / ".join(str(d.get("text") or "") for d in dlg_list if d.get("text"))
@@ -226,7 +213,7 @@ def render_animatic(
     manifest_path: pathlib.Path,
     out_path: pathlib.Path,
     *,
-    fps: int = 24,
+    fps: int | None = None,
     width: int | None = None,
     height: int | None = None,
     work_dir: pathlib.Path | None = None,
@@ -265,7 +252,8 @@ def render_animatic(
         if rendered:
             cmd = [
                 ffmpeg_bin, "-y", "-v", "error",
-                "-loop", "1", "-t", f"{seg['duration_s']:.3f}", "-i", str(png),
+                "-loop", "1", "-framerate", str(plan["fps"]), "-i", str(png),
+                "-frames:v", str(round(seg["duration_s"] * plan["fps"])),
                 "-c:v", "libx264", "-preset", "ultrafast", "-crf", "24",
                 "-pix_fmt", "yuv420p", "-r", str(plan["fps"]), "-an", str(mp4),
             ]
@@ -318,7 +306,7 @@ def render_animatic(
             "-i", str(v_only), "-i", str(a_out),
             "-map", "0:v:0", "-map", "1:a:0",
             "-c:v", "copy", "-c:a", "aac", "-b:a", "128k",
-            "-movflags", "+faststart", "-shortest", str(out_path),
+            "-movflags", "+faststart", str(out_path),
         ],
         check=True,
     )
@@ -331,7 +319,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="Stage 4 零视频算力动态分镜预演合成器")
     ap.add_argument("manifest", help="production_manifest.json 路径")
     ap.add_argument("--out", required=True, help="输出 animatic.mp4 路径")
-    ap.add_argument("--fps", type=int, default=24)
+    ap.add_argument("--fps", type=int)
     ap.add_argument("--width", type=int, default=None)
     ap.add_argument("--height", type=int, default=None)
     ap.add_argument("--work-dir", help="中间临时工作目录")

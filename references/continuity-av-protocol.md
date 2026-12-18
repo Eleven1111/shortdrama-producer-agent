@@ -44,7 +44,7 @@
 | 阶梯 | 锁音机制 | 适配平台 / 工具 |
 |---|---|---|
 | **Voice Rung 1（原生声纹绑定）** | 平台角色实体预设音色，或参考音频槽绑定唯一干声样本 | Google Flow (`gflow character create --voice`) · Seedance 2.5 (`@Audio N`) · MiniMax H3 (`<Audio N>` + `(S1)`) · Kling 3/4 Elements |
-| **Voice Rung 2（外部统一 TTS + 对位替换）** | 用固定 `<VOICE_ID>`（中文电影情绪戏优先 **MiniMax `speech-02-hd`**；口播/双语备选 `gemini-3.8-flash-tts` / `gflow narrate`）整片统配干声，静音原片（`-an`），按 `15–20ms` 实测开口窗与 `atempo ∈ [0.90, 1.06]` 唇动对位混音，并跑 `scripts/voice_cast_check.py` 阻断串戏 | Gemini Omni 1.2 中文对白闭环（详见 `references/dialects/gemini-omni.md` §4）或任何音色漂移的后期抢救 |
+| **Voice Rung 2（外部统一 TTS + 对位替换）** | 用固定 `<VOICE_ID>`（中文电影情绪戏优先 **MiniMax `speech-02-hd`**；口播/双语备选 `gemini-3.8-flash-tts` / `gflow narrate`）整片统配干声，静音原片（`-an`），按 `15–20ms` 音量活动窗估计与 `atempo ∈ [0.90, 1.06]` 唇动对位混音，并跑 `scripts/voice_cast_check.py` 阻断串戏 | Gemini Omni 1.2 中文对白闭环（详见 `references/dialects/gemini-omni.md` §4）或任何音色漂移的后期抢救 |
 | **Voice Rung 3（纯文本音色规格块 · 兜底）** | 固定写明年龄/音区/质地/咬字/节奏规格并逐镜复制 | 仅无音频槽且不走后期配音时使用；**交付须显式标注「跨镜声线存在漂移风险」** |
 
 ### 2.1 多角色配音「一角一音色」硬绑定铁律（`scripts/voice_cast_check.py` 强制门禁）
@@ -90,3 +90,45 @@
    - 同一角色或核心物件在跨镜/跨文件 prompt 中必须使用**唯一英文正典名**（例如统一 `tomato sauce` 禁混用 `ketchup`），避免视频模型拆裂为不同物体；可在分镜文件顶部声明 `# entity glossary: {"tomato sauce": ["ketchup"]}`，由 `scripts/continuity_check.py` 自动扫命名漂移；
    - 长片分镜按单元产出时，向本单元仅传递**浓缩上下文卡**（风格/空间朝向/角色态/物件渐变态/上一单元终态基准），**禁止反复通读膨胀中的整份分镜全文**（防 O(n²) 上下文膨胀与超时）。
 7. **工具可执行风险标记**：质检发现的生成或后期风险，直接以 `[GENERATE: ...]` / `[POST-EDIT REDLINE: ...]` 标在对应镜号或后期清单上，不回头破坏已定稿剧情。
+
+## 四、跨场回切与精确数据（Stage 4–8）
+
+拍摄前把反复出现的人、物、位置和剧情数字登记到 `compile_manifest.py --sidecar` 的 `shots.<id>.post.continuity`。以下是车站与回忆之间的一次交叉剪辑。
+
+```json
+{
+  "shots": {
+    "shot_01": {"post": {"continuity": {
+      "track": "platform.now", "start": {"bag": "bench", "gate": "open"},
+      "end": {"bag": "traveller"}, "facts": {"train": "G15"},
+      "decreasing": {"depart_in_s": [90, 85]}, "render": "post"
+    }}},
+    "shot_02": {"post": {"continuity": {
+      "track": "platform.yesterday", "start": {"bag": "locker"}
+    }}},
+    "shot_03": {"post": {"continuity": {
+      "track": "platform.now", "start": {"bag": "traveller", "gate": "open"},
+      "overlay": {"train": "G15"}, "decreasing": {"depart_in_s": 70}, "render": "post"
+    }}}
+  }
+}
+```
+
+- `track` 默认 `main`。同时空回切沿用原轨，即使隔了多镜。每个 `start` 字段与当前轨最后记录比对，`end` 只更新镜内实际变化的字段。未出现的字段沿用旧值。回忆、跨日或新一轮计时另起轨道。
+- `facts` 是全片不变的口径。对白、旁白、字卡按同一键名、单位和精度登记。固定屏显用 `overlay`，与同名事实相互核对。数值变化用 `increasing` 或 `decreasing`，写单值或按时间排列的采样数组，允许持平。屏显和计数必须声明 `render: "post"`，在后期合成，勿交给视频模型绘字。
+- `scripts/continuity_contract.py` 随 preflight 按剪辑顺序检查。字卡可用 `cards[].post.continuity`。自定义 `timeline` 拆分复用素材时，用每个片段的 `timeline[].continuity` 完整替换该镜约定。旧清单无声明仍可运行。
+- 检查只覆盖声明。Stage 6 逐镜回看首尾和接触动作，Stage 8 独立比对终版屏显、对白和时间码。发现实拍状态与约定不符，记录具体帧，修正素材或剪辑后复核。通过声明检查不代表已完成合成、OCR 或口播识别。
+
+### 固定机位的实拍屏幕或标牌
+
+让模型保留正对镜头的空白平面。后期可用已有的 Pillow + FFmpeg 烧入确定的读数。给同一条 `post` 或重剪片段添加 `screen_boxes`，从对应的 `continuity` 中取值。示例为赛场记分牌。
+
+```json
+{
+  "continuity": {"track": "set2", "increasing": {"score": [7, 8, 9]}, "render": "post"},
+  "screen_boxes": {"score": [0.38, 0.26, 0.24, 0.12]},
+  "review_motion": "查队员经过时是否遮挡计分牌"
+}
+```
+
+区域按最终画幅的左、上、宽、高给出 0–1 比例。每个字段对应一个固定暗底白字区域，数列按帧等分，最多 32 个值且每值至少一帧。固定文字用 `overlay`。需要非等分变化时先按动作拆段。跟踪、斜透视或遮挡画面请使用外部合成后回看，省略 `screen_boxes` 只做声明检查。视觉检查必须核实文字、遮挡和数字的真实变化。

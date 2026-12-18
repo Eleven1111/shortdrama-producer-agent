@@ -3,7 +3,7 @@
 """assemble.py — Stage 7 电影级本地母带合成器（ffmpeg/ffprobe + Pillow，零收费 API）。
 
 读取 `production_manifest.json`，一键完成全片母带装配与机器账本输出：
-  1. 20ms 真实开口窗解析（`extract_lip_spans`）与台词 `atempo <= 1.06` 对位；
+  1. 20ms WAV 音量活动窗估计（`extract_lip_spans`）与台词 `atempo <= 1.06` 对位；
   2. 原生 SFX 保留、J/L-Cut 跨镜延展（`budget_extra_s`）、BGM 动态压低（`-7 dB` 档）与绝对静音真空窗；
   3. Pillow 高清字幕条 + 极简纯黑呼吸转场卡 / 片头片尾卡（零 `ffmpeg drawtext` 依赖）；
   4. 严格 CFR 24fps、零黑边缩放、48kHz 立体声双遍响度收窄（`mean ≈ -20 dB`, `peak <= -1.5 dBFS`）；
@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import pathlib
 import re
 import shutil
@@ -25,6 +26,11 @@ import struct
 import subprocess
 import sys
 import wave
+
+if __package__:
+    from . import continuity_contract
+else:
+    import continuity_contract
 
 
 def require_tool(name: str) -> str:
@@ -46,13 +52,24 @@ def probe_video_info(video_path: pathlib.Path) -> dict:
     streams = data.get("streams", [])
     v = next((s for s in streams if s.get("codec_type") == "video"), None)
     a = next((s for s in streams if s.get("codec_type") == "audio"), None)
-    dur = float(data.get("format", {}).get("duration") or (v.get("duration") if v else 0.0) or 0.0)
+    # AAC padding can make a container longer than its picture.
+    dur = float((v or a or {}).get("duration") or data.get("format", {}).get("duration") or 0.0)
     return {
         "duration_s": dur,
+        "frame_count": int((v or {}).get("nb_frames") or 0),
         "width": int(v["width"]) if v and v.get("width") else 0,
         "height": int(v["height"]) if v and v.get("height") else 0,
         "has_audio": a is not None,
     }
+
+
+def _encoded_frames(path: pathlib.Path) -> int:
+    # These are our own CFR MP4 files. Missing nb_frames means the edit is
+    # empty or unusable. Never silently switch back to container seconds.
+    count = probe_video_info(path)["frame_count"]
+    if count <= 0:
+        raise ValueError(f"{path}: 未输出有效视频帧，请检查裁剪范围")
+    return count
 
 
 def measure_audio_loudness(media_path: pathlib.Path, ffmpeg_bin: str = "ffmpeg") -> tuple[float, float]:
@@ -75,7 +92,7 @@ def extract_lip_spans(
     merge_gap_s: float = 0.22,
     min_span_s: float = 0.18,
 ) -> list[list[float]]:
-    """Extract exact 20ms-step RMS lip-movement speech spans from a PCM 16-bit WAV file."""
+    """Estimate RMS activity from PCM 16-bit WAV audio. This cannot observe mouth motion."""
     with wave.open(str(wav_path), "rb") as wf:
         sr = wf.getframerate()
         nframes = wf.getnframes()
@@ -253,6 +270,8 @@ def build_cinema_plan(
 ) -> dict:
     """Build deterministic cinema assembly plan (Timeline + Audio Events + Silence/Speech Windows)."""
     target_fps = fps or int(manifest.get("fps") or 24)
+    if target_fps <= 0:
+        raise ValueError("fps 必须大于零")
     shots = manifest.get("shots") or []
     if not shots:
         raise ValueError("production_manifest.json 中 shots 为空")
@@ -263,13 +282,20 @@ def build_cinema_plan(
     target_w = width or int(meta.get("width") or def_w)
     target_h = height or int(meta.get("height") or def_h)
 
+    errors, _ = continuity_contract.check_contract(manifest)
+    if errors:
+        raise ValueError("\n".join(errors))
     shots_by_id = {s["id"]: s for s in shots if s.get("id")}
     cards_by_id = {c["id"]: c for c in (manifest.get("cards") or []) if isinstance(c, dict) and c.get("id")}
 
+    if len(shots_by_id) != len(shots):
+        raise ValueError("素材 id 缺失或重复，复用镜头请通过 timeline 声明")
     raw_timeline = manifest.get("timeline")
     seq: list[dict] = []
     if isinstance(raw_timeline, list) and raw_timeline:
-        seq = [dict(x) for x in raw_timeline if isinstance(x, dict) and x.get("id")]
+        if any(not isinstance(x, dict) or not x.get("id") for x in raw_timeline):
+            raise ValueError("timeline 存在无效条目或缺少 id")
+        seq = raw_timeline
     else:
         for s in shots:
             ed = s.get("editorial") or {}
@@ -308,10 +334,17 @@ def build_cinema_plan(
     for idx, entry in enumerate(seq):
         kind = entry.get("kind", "shot")
         eid = entry["id"]
+        if kind not in ("card", "shot"):
+            raise ValueError(f"timeline 类型不支持 {kind}")
         if kind == "card":
             c = cards_by_id.get(eid)
             if not c:
                 raise ValueError(f"timeline 引用了未定义的 card `{eid}`")
+            if "dur" in entry:
+                raise ValueError(f"{eid}: 字卡时长请在 cards 中声明 duration_s")
+            dur = float(c.get("duration_s", 1.0))
+            if not math.isfinite(dur) or round(dur * target_fps) < 1:
+                raise ValueError(f"{eid}: 转场卡时长不足一帧")
             resolved_items.append({
                 "idx": idx,
                 "kind": "card",
@@ -329,13 +362,18 @@ def build_cinema_plan(
                 vpath = _resolve_path(sh.get("video_file") or f"videos/{eid}.mp4", manifest_dir)
             ed = sh.get("editorial") or {}
             post = sh.get("post") or {}
-            ss = float(entry["ss"] if entry.get("ss") is not None else (post.get("trim_in") or ed.get("trim_in") or 0.0))
+            trim_in = post.get("trim_in") if post.get("trim_in") is not None else ed.get("trim_in")
+            ss = float(entry["ss"] if entry.get("ss") is not None else (trim_in or 0.0))
+            trim_out = post.get("trim_out") if post.get("trim_out") is not None else ed.get("trim_out")
             dur_ov = entry.get("dur")
-            if dur_ov is None and post.get("trim_out") is not None and entry.get("ss") is None:
-                ti = float(post.get("trim_in") or 0.0)
-                to = float(post["trim_out"])
-                if to > ti:
-                    dur_ov = to - ti
+            if dur_ov is None and trim_out is not None and entry.get("ss") is None:
+                dur_ov = float(trim_out) - ss
+            if not math.isfinite(ss) or ss < 0:
+                raise ValueError(f"{eid}: 剪辑入点无效 {ss}")
+            if dur_ov is not None:
+                dur_ov = float(dur_ov)
+                if not math.isfinite(dur_ov) or round(dur_ov * target_fps) < 1:
+                    raise ValueError(f"{eid}: 剪辑范围为空或不足一帧 (ss={ss}, dur={dur_ov})")
             sfx_gain = float(
                 entry["keep_native_sfx_gain"]
                 if entry.get("keep_native_sfx_gain") is not None
@@ -347,9 +385,11 @@ def build_cinema_plan(
                 "kind": "shot",
                 "id": eid,
                 "shot": sh,
+                "contract": entry.get("continuity", post.get("continuity", {})),
+                "screen_boxes": entry.get("screen_boxes", post.get("screen_boxes", {})),
                 "video_path": str(vpath),
                 "ss": ss,
-                "dur_ov": float(dur_ov) if dur_ov is not None else None,
+                "dur_ov": dur_ov,
                 "keep_native_sfx_gain": sfx_gain,
                 "fade_out": fade_out,
                 "silence_bed": bool(entry.get("silence_bed") or ed.get("silence_bed")),
@@ -371,6 +411,37 @@ def build_cinema_plan(
         "preset": str(meta.get("preset", "medium")),
         "items": resolved_items,
     }
+
+
+def planned_duration(item: dict, fps: int) -> float:
+    """Same selection and frame rounding for preflight and preview."""
+    if item["kind"] == "card":
+        seconds = float(item["card"].get("duration_s", 1.0))
+    else:
+        source = float(item["shot"].get("duration", 4))
+        seconds = item["dur_ov"] if item["dur_ov"] is not None else source - item["ss"]
+        if item["ss"] + seconds > source + .001:
+            raise ValueError(f"{item['id']}: 预定剪辑范围越界")
+        continuity_contract.screen_cues(item["contract"], item["screen_boxes"], round(seconds * fps))
+    frames = round(seconds * fps)
+    if frames < 1:
+        raise ValueError(f"{item['id']}: 预定时长不足一帧")
+    return frames / fps
+
+
+def _screen_plate(path, text, box, width, height):
+    from PIL import Image, ImageDraw
+
+    x, y, w, h = (round(v*size) for v, size in zip(box, (width, height, width, height)))
+    plate = Image.new("RGBA", (width, height))
+    draw = ImageDraw.Draw(plate)
+    font = _find_cjk_font(max(10, round(h*.65)))
+    left, top, right, bottom = draw.textbbox((0, 0), text, font=font)
+    if right-left > w or bottom-top > h:
+        raise ValueError(f"屏显 {text!r} 超出指定区域，请扩大 screen_boxes")
+    draw.rectangle((x, y, x+w-1, y+h-1), fill=(9, 18, 24, 255))
+    draw.text((x+(w-right-left)/2, y+(h-bottom-top)/2), text, font=font, fill="white")
+    plate.save(path)
 
 
 def _sha256_file(path: pathlib.Path) -> str:
@@ -400,7 +471,8 @@ def assemble_film(
     dry_run: bool = False,
 ) -> dict:
     manifest_dir = manifest_path.parent
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest_bytes = manifest_path.read_bytes()
+    manifest = json.loads(manifest_bytes)
     plan = build_cinema_plan(
         manifest,
         manifest_dir,
@@ -436,6 +508,12 @@ def assemble_film(
             raise FileNotFoundError(f"缺少镜头视频文件: {vp}")
         if str(vp) not in probed_videos:
             probed_videos[str(vp)] = probe_video_info(vp)
+        info = probed_videos[str(vp)]
+        source_len = info["duration_s"]
+        end = item["ss"] + item["dur_ov"] if item["dur_ov"] is not None else source_len
+        # Allow the millisecond rounding used by compile_manifest.
+        if not info["width"] or end > source_len + 0.001 or round((source_len - item["ss"]) * plan["fps"]) < 1:
+            raise ValueError(f"{item['id']}: 剪辑越界或无画面 [{item['ss']}, {end})，源视频 {source_len}s")
         for d in item["shot"].get("dialogue") or []:
             w_raw = d.get("wav")
             if w_raw:
@@ -451,7 +529,7 @@ def assemble_film(
     encode_crf, encode_preset = plan["crf"], plan["preset"]
 
     # Render cards once
-    card_cache: dict[str, tuple[pathlib.Path, float]] = {}
+    card_cache: dict[str, tuple[pathlib.Path, int]] = {}
     for item in plan["items"]:
         if item["kind"] != "card":
             continue
@@ -488,14 +566,14 @@ def assemble_film(
         subprocess.run(
             [
                 ffmpeg_bin, "-y", "-v", "error",
-                "-loop", "1", "-t", f"{dur:.3f}", "-i", str(png),
-                "-vf", vf,
+                "-loop", "1", "-framerate", str(target_fps), "-i", str(png),
+                "-vf", vf, "-frames:v", str(round(dur * target_fps)),
                 "-c:v", "libx264", "-preset", encode_preset, "-crf", str(encode_crf),
                 "-pix_fmt", "yuv420p", "-r", str(target_fps), "-an", str(mp4),
             ],
             check=True,
         )
-        card_cache[cid] = (mp4, dur)
+        card_cache[cid] = (mp4, _encoded_frames(mp4))
 
     seg_files: list[pathlib.Path] = []
     ledger_segments: list[dict] = []
@@ -503,13 +581,20 @@ def assemble_film(
     silence_windows: list[tuple[float, float]] = []
     speech_windows: list[tuple[float, float]] = []
     placed_tts_shots: set[str] = set()
-    t_cursor = 0.0
+    # Absolute end frame and image for a line continuing into a reaction shot.
+    carry = None
+    frame_cursor = 0
+    warnings: list[str] = []
 
     for item in plan["items"]:
+        t_cursor = frame_cursor / target_fps
         idx = item["idx"]
         if item["kind"] == "card":
-            mp4, _ = card_cache[item["id"]]
-            actual_dur = probe_video_info(mp4)["duration_s"]
+            if carry:
+                warnings.append(f"{item['id']}: 字卡打断跨镜字幕，请复核对白与字卡顺序")
+                carry = None
+            mp4, frames = card_cache[item["id"]]
+            actual_dur = frames / target_fps
             if item["silence_full"]:
                 silence_windows.append((t_cursor, t_cursor + actual_dur))
             seg_files.append(mp4)
@@ -517,11 +602,13 @@ def assemble_film(
                 "index": idx,
                 "kind": "card",
                 "id": item["id"],
+                "start_frame": frame_cursor,
+                "end_frame": frame_cursor + frames,
                 "start_s": round(t_cursor, 4),
                 "end_s": round(t_cursor + actual_dur, 4),
                 "duration_s": round(actual_dur, 4),
             })
-            t_cursor += actual_dur
+            frame_cursor += frames
             continue
 
         sid = item["id"]
@@ -530,10 +617,29 @@ def assemble_film(
         info = probed_videos[str(src_mp4)]
         raw_dur = info["duration_s"]
         ss = item["ss"]
-        seg_dur = item["dur_ov"] if item["dur_ov"] is not None else max(0.1, raw_dur - ss)
+        requested = item["dur_ov"] if item["dur_ov"] is not None else raw_dur - ss
+        target_frames = round(requested * target_fps)
+        seg_dur = target_frames / target_fps
+        dialogue_windows: list[dict] = []
+        if item["keep_native_sfx_gain"] > 0 and not info["has_audio"]:
+            warnings.append(f"{sid}: 请求保留原声但输入没有音频轨")
+        if float((sh.get("editorial") or {}).get("speed", 1)) != 1:
+            warnings.append(f"{sid}: assemble 不执行变速，请先处理素材并确认对白时序")
         seg_out = wdir / f"seg_{idx:03d}_{sid}.mp4"
 
-        sub_overlays: list[tuple[float, float, pathlib.Path]] = []
+        sub_overlays: list[tuple[int, int, pathlib.Path]] = []
+        cues = continuity_contract.screen_cues(item["contract"], item["screen_boxes"], target_frames)
+        for number, (first, stop, value, box) in enumerate(cues):
+            plate = wdir / f"screen_{idx}_{number}.png"
+            _screen_plate(plate, value, box, w, h)
+            sub_overlays.append((first, stop, plate))
+        carried_frames = 0
+        if carry:
+            stop, plate = carry
+            carried_frames = min(stop - frame_cursor, target_frames)
+            sub_overlays.append((0, carried_frames, plate))
+            if stop <= frame_cursor + target_frames:
+                carry = None
         dlg_lines = sh.get("dialogue") or []
         if dlg_lines and sid not in placed_tts_shots:
             placed_tts_shots.add(sid)
@@ -544,31 +650,46 @@ def assemble_film(
                     continue
                 wav_p = _resolve_path(wav_raw, manifest_dir)
                 assert wav_p is not None
-                wdur = float(ln.get("dur") or probe_video_info(wav_p)["duration_s"])
+                wdur = probe_video_info(wav_p)["duration_s"]
+                line_id = ln.get("id") or f"{sid}_{li}"
                 t0 = float(ln.get("t0") or 0.0)
                 t1 = float(ln.get("t1") if ln.get("t1") is not None else seg_dur)
                 budget_end = seg_dur + float(ln.get("budget_extra_s") or 0.0)
-                st = max(t0, prev_end + 0.12)
+                st = max(t0, prev_end + 0.12 if prev_end else 0.0)
                 win_end = min(t1, budget_end - 0.05)
                 if li + 1 < len(dlg_lines):
                     next_t0 = float(dlg_lines[li + 1].get("t0") or win_end)
                     avail = next_t0 - 0.08 - st
                 else:
                     avail = win_end - st
-                atempo = float(ln.get("atempo") or 1.0)
+                atempo = float(ln.get("atempo", 1.0))
+                if not math.isfinite(atempo) or atempo <= 0 or not math.isfinite(budget_end) or budget_end < seg_dur:
+                    raise ValueError(f"{sid}/{line_id}: atempo 或 budget_extra_s 无效")
                 if abs(atempo - 1.0) < 1e-4 and wdur > avail and avail > 0.8:
                     atempo = min(1.06, wdur / avail)
                     if wdur / atempo > avail:
-                        st = max(0.08, st - (wdur / atempo - avail))
+                        st = max(prev_end + 0.08, st - (wdur / atempo - avail))
+                atempo = round(atempo, 4) if abs(atempo - 1.0) > 0.005 else 1.0
                 eff_dur = wdur / atempo
-                en = min(seg_dur - 0.05, st + eff_dur)
                 prev_end = st + eff_dur
+                if st >= seg_dur or prev_end > budget_end + 0.001:
+                    raise ValueError(f"{sid}/{line_id}: 配音超出剪辑窗口，请调整段内 t0/t1 或显式声明 budget_extra_s")
+                dialogue_windows.append({
+                    "id": line_id, "start_s": round(t_cursor + st, 6), "end_s": round(t_cursor + prev_end, 6),
+                    "wav": str(wav_p.resolve()), "atempo": atempo,
+                })
 
                 sub_text = _clean_sub_text(str(ln.get("text") or ""))
                 if sub_text:
-                    sub_png = wdir / f"sub_{ln.get('id') or f'{sid}_{li}'}.png"
+                    sub_png = wdir / f"sub_{idx}_{li}.png"
                     render_sub_png(sub_png, sub_text, width=w, height=h)
-                    sub_overlays.append((st, max(st + 0.3, en), sub_png))
+                    start_frame = min(target_frames - 1, round(st * target_fps))
+                    end_frame = max(start_frame + 1, round(prev_end * target_fps))
+                    if start_frame < carried_frames:
+                        raise ValueError(f"{sid}/{line_id}: 字幕与上镜延续的对白重叠")
+                    sub_overlays.append((start_frame, min(target_frames, end_frame), sub_png))
+                    if end_frame > target_frames:
+                        carry = (frame_cursor + end_frame, sub_png)
 
                 gain_v = float(ln.get("gain") or 1.35)
                 audio_events.append((t_cursor + st, wav_p, gain_v, atempo))
@@ -577,10 +698,10 @@ def assemble_film(
         # Normalize & burn subtitle overlays
         cmd = [ffmpeg_bin, "-y", "-v", "error"]
         if ss > 0:
-            cmd += ["-ss", f"{ss:.3f}"]
-        cmd += ["-i", str(src_mp4), "-t", f"{seg_dur:.3f}"]
+            cmd += ["-ss", f"{ss:.6f}"]
+        cmd += ["-i", str(src_mp4)]
         for _, _, png in sub_overlays:
-            cmd += ["-loop", "1", "-i", str(png)]
+            cmd += ["-loop", "1", "-framerate", str(target_fps), "-i", str(png)]
 
         vf_parts = [
             f"[0:v]scale={w}:{h}:force_original_aspect_ratio=decrease:flags=lanczos,"
@@ -590,7 +711,7 @@ def assemble_film(
         for s_i, (st_t, en_t, _) in enumerate(sub_overlays, start=1):
             nxt = f"v{s_i}"
             vf_parts.append(
-                f"[{cur}][{s_i}:v]overlay=0:0:enable='between(t,{st_t:.3f},{en_t:.3f})':shortest=1[{nxt}]"
+                f"[{cur}][{s_i}:v]overlay=0:0:enable='between(n,{st_t},{en_t - 1})':shortest=1[{nxt}]"
             )
             cur = nxt
         fade_out = item["fade_out"]
@@ -600,20 +721,24 @@ def assemble_film(
 
         cmd += [
             "-filter_complex", ";".join(vf_parts),
-            "-map", f"[{cur}]",
+            "-map", f"[{cur}]", "-frames:v", str(target_frames),
             "-c:v", "libx264", "-preset", encode_preset, "-crf", str(encode_crf),
             "-pix_fmt", "yuv420p", "-r", str(target_fps), "-an", str(seg_out),
         ]
         subprocess.run(cmd, check=True)
-        actual_seg_dur = probe_video_info(seg_out)["duration_s"]
+        frames = _encoded_frames(seg_out)
+        actual_seg_dur = frames / target_fps
+        if frames != target_frames:
+            raise ValueError(f"{sid}: 预期输出 {target_frames} 帧，实得 {frames} 帧，请核对源视频和裁剪范围")
         seg_files.append(seg_out)
 
+        sfx_wav = None
         if item["keep_native_sfx_gain"] > 0 and info["has_audio"]:
             sfx_wav = wdir / f"sfx_{idx:03d}_{sid}.wav"
             scmd = [ffmpeg_bin, "-y", "-v", "error"]
             if ss > 0:
-                scmd += ["-ss", f"{ss:.3f}"]
-            scmd += ["-i", str(src_mp4), "-t", f"{actual_seg_dur:.3f}", "-vn", "-ar", "48000", "-ac", "2", str(sfx_wav)]
+                scmd += ["-ss", f"{ss:.6f}"]
+            scmd += ["-i", str(src_mp4), "-t", f"{actual_seg_dur:.6f}", "-vn", "-ar", "48000", "-ac", "2", str(sfx_wav)]
             subprocess.run(scmd, check=True)
             audio_events.append((t_cursor, sfx_wav, item["keep_native_sfx_gain"], 1.0))
 
@@ -629,19 +754,35 @@ def assemble_film(
             "index": idx,
             "kind": "shot",
             "id": sid,
+            "start_frame": frame_cursor,
+            "end_frame": frame_cursor + frames,
+            "source_in_s": ss,
+            "source_duration_s": raw_dur,
+            "keep_native_sfx_gain": item["keep_native_sfx_gain"] if sfx_wav else 0,
+            "native_audio_file": str(sfx_wav.resolve()) if sfx_wav else None,
+            "dialogue_windows": dialogue_windows,
             "start_s": round(t_cursor, 4),
             "end_s": round(t_cursor + actual_seg_dur, 4),
             "duration_s": round(actual_seg_dur, 4),
             "refs": sh.get("refs") or [],
             "allow_static_hold": bool((sh.get("post") or {}).get("allow_static_hold")),
         })
-        t_cursor += actual_seg_dur
+        frame_cursor += frames
 
-    total_dur = t_cursor
+    total_dur = frame_cursor / target_fps
+    for segment in ledger_segments:
+        for cue in segment.get("dialogue_windows", []):
+            if cue["end_s"] > total_dur + 0.001:
+                raise ValueError(f"{cue['id']}: 跨镜配音超出片尾")
 
     # Concat video segments without re-encoding
     concat_txt = wdir / "concat.txt"
-    concat_txt.write_text("\n".join(f"file '{p.resolve()}'" for p in seg_files) + "\n", encoding="utf-8")
+    # Override container duration so each subsequent segment starts at the
+    # measured frame boundary, even when source metadata uses milliseconds.
+    concat_txt.write_text("".join(
+        f"file '{p.resolve()}'\nduration {(seg['end_frame'] - seg['start_frame']) / target_fps:.6f}\n"
+        for p, seg in zip(seg_files, ledger_segments)
+    ), encoding="utf-8")
     video_only = wdir / "video_only.mp4"
     subprocess.run(
         [ffmpeg_bin, "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(concat_txt), "-c", "copy", str(video_only)],
@@ -667,7 +808,7 @@ def assemble_film(
             [
                 ffmpeg_bin, "-y", "-v", "error",
                 "-stream_loop", "-1", "-i", plan["score_file"],
-                "-t", f"{total_dur:.3f}", "-af", af_bgm,
+                "-t", f"{total_dur:.6f}", "-af", af_bgm,
                 "-ac", "2", "-ar", "48000", str(bgm_full),
             ],
             check=True,
@@ -676,7 +817,7 @@ def assemble_film(
         subprocess.run(
             [
                 ffmpeg_bin, "-y", "-v", "error",
-                "-f", "lavfi", "-i", f"anullsrc=r=48000:cl=stereo:d={total_dur:.3f}",
+                "-f", "lavfi", "-i", f"anullsrc=r=48000:cl=stereo:d={total_dur:.6f}",
                 str(bgm_full),
             ],
             check=True,
@@ -688,12 +829,12 @@ def assemble_film(
     mix_labels = ["[a0]"]
     for i, (st, wav_p, gain, atempo) in enumerate(audio_events, start=1):
         mix_cmd += ["-i", str(wav_p)]
-        ms = max(0, int(round(st * 1000)))
+        delay_samples = max(0, round(st * 48000))
         chain = ["aformat=sample_rates=48000:channel_layouts=stereo"]
         if abs(atempo - 1.0) > 0.005:
             chain.append(_atempo_chain(atempo))
         chain.append(f"volume={gain:.3f}")
-        chain.append(f"adelay={ms}|{ms}")
+        chain.append(f"adelay={delay_samples}S|{delay_samples}S")
         af_parts.append(f"[{i}:a]" + ",".join(chain) + f"[a{i}]")
         mix_labels.append(f"[a{i}]")
 
@@ -702,7 +843,7 @@ def assemble_film(
     else:
         af_parts.append(
             f"{''.join(mix_labels)}amix=inputs={len(mix_labels)}:duration=first:dropout_transition=0:normalize=0,"
-            "alimiter=limit=0.80:level=disabled[amix_raw]"
+            "alimiter=limit=0.80:level=disabled:latency=1[amix_raw]"
         )
     mix_raw = wdir / "mix_raw.wav"
     subprocess.run(
@@ -717,7 +858,7 @@ def assemble_film(
         subprocess.run(
             [
                 ffmpeg_bin, "-y", "-v", "error", "-i", str(mix_raw),
-                "-af", f"volume={gain_adj:.2f}dB,alimiter=limit=0.79:attack=3:release=40:level=disabled",
+                "-af", f"volume={gain_adj:.2f}dB,alimiter=limit=0.79:attack=3:release=40:level=disabled:latency=1",
                 "-ar", "48000", "-ac", "2", str(mix_master),
             ],
             check=True,
@@ -731,12 +872,14 @@ def assemble_film(
             "-i", str(video_only), "-i", str(mix_master),
             "-map", "0:v:0", "-map", "1:a:0",
             "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2",
-            "-movflags", "+faststart", "-shortest", str(out_path),
+            "-movflags", "+faststart", str(out_path),
         ],
         check=True,
     )
 
     out_info = probe_video_info(out_path)
+    if out_info["frame_count"] != frame_cursor:
+        raise ValueError(f"终版视频帧数 {out_info['frame_count']} 与时间线 {frame_cursor} 不符")
     final_mean, final_peak = measure_audio_loudness(out_path, ffmpeg_bin=ffmpeg_bin)
     sha = _sha256_file(out_path)
 
@@ -746,6 +889,10 @@ def assemble_film(
         "title": plan["title"],
         "output_video": str(out_path),
         "video_sha256": sha,
+        "manifest_sha256": hashlib.sha256(manifest_bytes).hexdigest(),
+        "frame_count": frame_cursor,
+        "dialogue_timing": "scheduled",
+        "warnings": warnings,
         "width": out_info["width"],
         "height": out_info["height"],
         "fps": target_fps,
@@ -776,6 +923,7 @@ def assemble_film(
         "status": "ok",
         "out": str(out_path),
         "ledger": str(out_ledger),
+        "warnings": warnings,
         "qa_sheet": str(qa_sheet_path) if qa_sheet_path else None,
         "output_probe": out_info,
         "audio_mean_db": final_mean,
@@ -826,6 +974,8 @@ def main() -> int:
         print(f"[ERROR] {exc}", file=sys.stderr)
         return 1
 
+    for warning in res.get("warnings", []):
+        print(f"[WARN] {warning}", file=sys.stderr)
     if args.json:
         print(json.dumps(res, ensure_ascii=False, indent=2))
     elif res["status"] == "dry_run":

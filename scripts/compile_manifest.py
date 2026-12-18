@@ -18,8 +18,13 @@
   python3 scripts/compile_manifest.py <shots.md> --out-dir <dir> --title "买烟" --default-ref refs/hero.png
 """
 from __future__ import annotations
-import argparse, html, json, pathlib, re, sys
+import argparse, html, json, math, pathlib, re, sys
 from xml.sax.saxutils import escape as xml_escape
+
+if __package__:
+    from . import continuity_check
+else:
+    import continuity_check
 
 SHOT_HDR = re.compile(r"^#\s*shot\s+(\d+)\s*/\s*(\d+)\s*\|(.*)$", re.IGNORECASE)
 META_LINE = re.compile(
@@ -167,7 +172,10 @@ def parse_blocks(text: str) -> list[dict]:
         }]
 
     parsed: list[dict] = []
+    track = "main"
     for b in blocks:
+        if any(continuity_check.TIME_JUMP.match(part.strip()) for part in b["header"].split("|")):
+            track = f"jump_{b['n']}"
         body = "\n".join(b["body_lines"]).strip()
         dur_m = DUR_RE.search(body)
         ratio_m = RATIO_RE.search(body)
@@ -187,11 +195,11 @@ def parse_blocks(text: str) -> list[dict]:
                     trim_in, trim_out = float(tm.group(1)), float(tm.group(2))
         ti = float(trim_in) if trim_in is not None else 0.0
         to = float(trim_out) if trim_out is not None else raw_dur
-        if to <= ti or to > raw_dur:
-            ti, to = 0.0, raw_dur
-        speed = float(edit.get("speed") or 1.0)
-        if speed <= 0:
-            speed = 1.0
+        if not 0 <= ti < to <= raw_dur:
+            raise ValueError(f"shot {b['n']}: trim [{ti}, {to}] 超出素材 {raw_dur}s 或区间为空")
+        speed = float(edit.get("speed", 1.0))
+        if not math.isfinite(speed) or round(speed, 3) <= 0:
+            raise ValueError(f"shot {b['n']}: speed 无效")
         eff_dur = round((to - ti) / speed, 3)
 
         silence_bed = bool(edit.get("silence_bed")) or bool(
@@ -252,6 +260,19 @@ def parse_blocks(text: str) -> list[dict]:
             "silence_cut_offset": silence_cut_offset,
         }
 
+        for key in ("reason", "target_duration_s"):
+            if key in edit:
+                editorial[key] = edit[key]
+        if "review_motion" in edit:
+            post_cfg["review_motion"] = edit["review_motion"]
+        for line in b["meta_lines"]:
+            match = continuity_check.HEADER_CONTINUITY.match(line.strip())
+            if match:
+                state = post_cfg.setdefault("continuity", {"track": track})
+                field = match[1].lower()
+                if field in state:
+                    raise ValueError(f"shot {b['n']}: 重复 {field} continuity")
+                state[field] = continuity_check.parse_continuity(match[2])
         parsed.append({
             "id": f"shot_{b['n']:02d}",
             "n": b["n"],
@@ -519,6 +540,34 @@ def compile_bundle(
     if not shots:
         raise ValueError("空输入：未解析到任何 prompt")
 
+    sc = sidecar or {}
+    shot_overrides = sc.get("shots") or {}
+    if isinstance(shot_overrides, list):
+        shot_overrides = {item["id"]: item for item in shot_overrides if isinstance(item, dict) and item.get("id")}
+    if isinstance(shot_overrides, dict):
+        for sh in shots:
+            ov = shot_overrides.get(sh["id"])
+            if not isinstance(ov, dict):
+                continue
+            for k in ("start_frame", "refs", "dialogue", "camera", "video_file", "backend", "model"):
+                if k in ov:
+                    sh[k] = ov[k]
+            ed, post = sh["editorial"], sh["post"]
+            ed_patch, post_patch = ov.get("editorial") or {}, ov.get("post") or {}
+            ed.update(ed_patch)
+            continuity = {**post.get("continuity", {}), **post_patch.get("continuity", {})}
+            post.update(post_patch)
+            if continuity:
+                post["continuity"] = continuity
+            for key in ("trim_in", "trim_out"):
+                ed[key] = post[key] = float(post_patch.get(key, ed[key]))
+            if not 0 <= ed["trim_in"] < ed["trim_out"] <= sh["raw_duration"]:
+                raise ValueError(f"{sh['id']}: trim 范围无效")
+            ed["speed"] = float(ed["speed"])
+            if not math.isfinite(ed["speed"]) or ed["speed"] <= 0:
+                raise ValueError(f"{sh['id']}: speed 无效")
+            ed["effective_duration_s"] = round((ed["trim_out"] - ed["trim_in"]) / ed["speed"], 3)
+
     out_dir.mkdir(parents=True, exist_ok=True)
     prompts_dir = out_dir / "prompts"
     prompts_dir.mkdir(parents=True, exist_ok=True)
@@ -599,32 +648,17 @@ def compile_bundle(
             "camera": s["camera"],
             "post": s["post"],
             "prompt_file": f"prompts/{s['id']}.txt",
-            "video_file": f"videos/{s['id']}.mp4",
+            "video_file": s.get("video_file", f"videos/{s['id']}.mp4"),
+            **{key: s[key] for key in ("backend", "model") if key in s},
             "editorial": s["editorial"],
             "drama": s["drama"] or None,
         }
         for s in shots
     ]
 
-    sc = sidecar or {}
-    shot_overrides = sc.get("shots") or {}
-    if isinstance(shot_overrides, list):
-        shot_overrides = {item["id"]: item for item in shot_overrides if isinstance(item, dict) and item.get("id")}
-    if isinstance(shot_overrides, dict):
-        for sh in shot_entries:
-            ov = shot_overrides.get(sh["id"])
-            if not isinstance(ov, dict):
-                continue
-            for k in ("start_frame", "refs", "dialogue", "camera", "video_file"):
-                if k in ov:
-                    sh[k] = ov[k]
-            if isinstance(ov.get("post"), dict):
-                sh["post"].update(ov["post"])
-            if isinstance(ov.get("editorial"), dict):
-                sh["editorial"].update(ov["editorial"])
-
     manifest = {
         "schema_version": "5.0",
+        "audit_policy": "evidence-v1",
         "title": title,
         "fps": fps,
         "shot_count": len(shots),

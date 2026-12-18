@@ -1,11 +1,9 @@
 # OpenAI agent metadata (https://developers.openai.com/codex/skills)
 interface:
-  display_name: "Short-Drama Producer (v4.0)"
+  display_name: "Short-Drama Producer"
   short_description: "Modular AI video & short-drama compiler — Seedance 2.5, Gemini Omni 1.2 Flash, MiniMax H3, Kling/Wan/Flow dialects, visual+voice continuity locks, SQLite FTS5 retrieval, and render manifest export."
-  icon_small: "./assets/logo-small.svg"
-  icon_large: "./assets/logo-large.png"
   brand_color: "#6D28D9"
-  default_prompt: "Describe your video or short-drama idea (or paste a meme/joke to adapt). I will route to the right engine dialect, lock visual + voice continuity, and compile paste-ready prompts plus H3/Omni render manifests."
+  default_prompt: "Describe your video or short-drama idea (or paste a meme/joke to adapt). I will route to the right engine dialect, lock visual + voice continuity, and prepare the requested script, prompts or edited film. For final films, check the actual cut, mix and independent review evidence."
 
 policy:
   allow_implicit_invocation: true

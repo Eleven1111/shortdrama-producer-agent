@@ -339,8 +339,17 @@ def test_synthetic_animatic_assemble_audit_and_deliver_pipeline(tmp_path: pathli
         "defects": [],
         "teardown": {"active_gpu_sessions": 0, "active_autopilot_jobs": 0},
     }
+    # A legacy verdict must not downgrade a new audit pack, even without --manifest.
     verdict_p.write_text(json.dumps(verdict_obj), encoding="utf-8")
-    assert preflight.check_deliver_stage(final_mp4, verdict_p)["errors"] == []
+    assert preflight.check_deliver_stage(final_mp4, verdict_p)["errors"]
+    legacy = tmp_path / "legacy.json"
+    legacy.write_text(json.dumps(verdict_obj), encoding="utf-8")
+    assert preflight.check_deliver_stage(final_mp4, legacy)["errors"] == []
+    template = json.loads((verdict_p.parent / "audit_verdict_template.json").read_bytes())
+    template.update(verdict_obj)
+    template["evidence"] = {k: f"00:01 synthetic {k} observation" for k in template["evidence"]}
+    verdict_p.write_text(json.dumps(template), encoding="utf-8")
+    assert preflight.check_deliver_stage(final_mp4, verdict_p, manifest=m)["errors"] == []
 
     bad_ver = tmp_path / "audit_clean" / "audit_verdict_bad_sha.json"
     bad_obj = dict(verdict_obj, video_sha256="0" * 64)

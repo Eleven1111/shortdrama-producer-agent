@@ -1,9 +1,9 @@
 # shortdrama-producer-agent
 
-**模块化 AI 视频与短剧制片编译器（v5.2.0）** — 打通 **Stage 0–9 完整端到端制片闭环**：支持 `≤30s`/单镜快车道直出与 `>30s` 剧情/动画短片全链路制作；覆盖 **Stage 1–2 四大第一性原理叙事开关、五大类型旋钮、广义素材改编、去修辞物理翻译与双盲预检（`story-and-dialogue-craft.md` + `prep_script_review.py`）**、**Stage 3 定妆/试音/配乐圣经**、**Stage 4 四轨声景、AI 高危构图前置降维、`preflight.py` 退役模型硬阻断与 5 秒零视频 GPU 动态分镜 `animatic.py`**、**Stage 5–6 金丝雀试拍与五维降维止损**、**Stage 7 电影级母带合成 `assemble.py`**、**Stage 8 实体聚类高清矩阵 `audit_pack.py` + 分级外科修复**、**Stage 9 SHA256 与资源停机放行**；公开仓 100% 离线零密钥，商业连载 / 港片工艺 / Seedance 检索按需收入 `packs/`。
+**模块化 AI 视频与短剧制片编译器（v5.3.0）** — 打通 **Stage 0–9 完整端到端制片闭环**：支持 `≤30s`/单镜快车道直出与 `>30s` 剧情/动画短片全链路制作；覆盖 **Stage 1–2 四大第一性原理叙事开关、五大类型旋钮、广义素材改编、去修辞物理翻译与双盲预检（`story-and-dialogue-craft.md` + `prep_script_review.py`）**、**Stage 3 定妆/试音/配乐圣经**、**Stage 4 四轨声景、AI 高危构图前置降维、`preflight.py` 退役模型硬阻断与 5 秒零视频 GPU 动态分镜 `animatic.py`**、**Stage 5–6 金丝雀试拍与五维降维止损**、**Stage 7 电影级母带合成 `assemble.py`**、**Stage 8 实体聚类高清矩阵 `audit_pack.py` + 分级外科修复**、**Stage 9 SHA256 与资源停机放行**；公开仓 100% 离线零密钥，商业连载 / 港片工艺 / Seedance 检索按需收入 `packs/`。
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-5.2.0-blue.svg)](manifest.json)
+[![Version](https://img.shields.io/badge/version-5.3.0-blue.svg)](manifest.json)
 [![Corpus](https://img.shields.io/badge/corpus-1%2C076%20clean%20patterns-green.svg)](packs/seedance-retrieval/seedance_corpus.jsonl.gz)
 [![Dependencies](https://img.shields.io/badge/dependencies-python3%20stdlib%20%2B%20ffmpeg%2FPillow-brightgreen.svg)](scripts)
 [![CI](https://github.com/Eleven1111/shortdrama-producer-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/Eleven1111/shortdrama-producer-agent/actions/workflows/ci.yml)
@@ -13,6 +13,12 @@
 ---
 
 ## 中文
+
+### v5.3 精剪与终审
+
+- 将分镜中的起止状态带进成片清单。按剪辑顺序核对跨场回切、固定事实和递增递减的数值。可在固定屏幕定位合成精确文字或读数。字段示例见 [连续性协议](references/continuity-av-protocol.md)。
+- 先挑选有效表演，再定入出点。预演与合成共用剪辑计划，按编码帧数排音。终审核对实剪与目标镜长、保留原声及终版混音中最多五句配音的位置。
+- 新清单启用 `evidence-v1`。独立审片先看片，再打开探针。按 [后期审片协议](references/post-cut-and-qa.md) 填写带时间码的裁决。旧清单配旧裁决可执行基础检查。
 
 ### 核心能力
 
@@ -24,7 +30,7 @@
    - **MiniMax H3**（按需启用，Base 三段 + Ref2VA 六段、`<d>[Language]` + `(S1)`、`h3_check.py`）
    - **Kling 3.0 Omni / 4.0 · Wan 3.0 · Veo 3.1 (Flow) · Runway Gen-4.5 · Vidu Q2**
 4. **电影级母带合成与对抗盲审闭环**：
-   - `scripts/assemble.py`：20ms 开口窗对齐、原生 SFX / J-L Cut / BGM `-7 dB` 动态压低与静音真空、Pillow 字幕与纯黑呼吸卡（零 `drawtext` 依赖）、严格 CFR 24fps、`-20 dB RMS & peak≤-1.5 dBFS` 响度收窄，输出机器实测 `timeline_ledger.json`；
+   - `scripts/assemble.py`：整数帧计时与配音排程、原生 SFX / J-L Cut / BGM `-7 dB` 动态压低与静音真空、Pillow 字幕与纯黑呼吸卡（零 `drawtext` 依赖）、严格 CFR 24fps、`-20 dB RMS & peak≤-1.5 dBFS` 响度收窄，输出机器实测 `timeline_ledger.json`；
    - `scripts/audit_pack.py`：产出物理探针 `physical_probes.json`、按 `refs` 聚类的实体高清对照图（`qa_char_*.png` / `qa_prop_*.png` / `qa_loc_*.png`）、两段式精确 Seek 切点对图（`scripts/cut_audit_frames.py`）及对抗式盲审模板；配合 `preflight.py --stage deliver` 校验 `SHA256` 与 GPU/定时任务归零放行。
 5. **零自动扣费与可逆瘦身**：公开仓 100% 离线可移植（历史归档位于 `archive/v4.6.0-pre-slim`），不硬编码本机路径或 API 密钥；真实渲染通过本地执行适配器按显式 `--dry-run` 确认后执行。
 
@@ -72,7 +78,7 @@ python3 packs/series/world_state_check.py world-state.json --strict
 ```text
 shortdrama-producer-agent/
 ├── SKILL.md & AGENTS.md          # 单源自动生成的双入口（SKILL.md ≤ 90 行）
-├── manifest.json                 # 包元数据与全量依赖清单（v5.2.0）
+├── manifest.json                 # 包元数据与全量依赖清单（v5.3.0）
 ├── install.sh                    # 跨终端安装脚本（支持 --link / --update）
 ├── scripts/                      # preflight / animatic / assemble / audit_pack / 方言与剪辑门禁 / 清单编译器 / 双入口防腐校验
 ├── references/                   # 核心工艺卡（剧本读本会 / 视听双锁 / 导演调度 / 后期盲审）+ 4 份模型方言卡
@@ -89,7 +95,10 @@ shortdrama-producer-agent/
 
 ### Overview
 
-**shortdrama-producer-agent (v5.2.0)** is a 100% offline, zero-secret AI video and short-drama compiler implementing the full **Stage 0–9 production closed loop**: a 1-step **Fast Lane** for `≤30s` / `prompt-only` tasks, and full-cycle gating for `>30s` films — 4 first-principles narrative switches & 5-genre routing, generalized material adaptation, rhetoric-to-observable physical translation & IF-THEN surgical fixes (`references/narrative-blueprints.md`, `references/story-and-dialogue-craft.md`, `prep_script_review.py`, `script_lint.py`, and `preflight.py --stage script --review`), visual look-dev & voice audition locks (`voice_cast_check.py`), 4-track soundscape & pre-emptive AI-safe framing, retired-model blacklist & per-shot multi-model pre-render gating + 5-second zero-video-GPU `animatic.py`, 2-shot motion pilots & 5-dimension degradation ladder, cinema mastering (`assemble.py`), entity-grouped HD blind-audit evidence packs (`audit_pack.py`), surgical repair loops, and SHA256 + teardown delivery gates (`preflight.py --stage deliver`).
+Version 5.3 carries scene state and precise screen values through edit decisions and frame-based mastering. Final review compares the cut to editorial intent and spot-checks dubbed lines against the decoded mix. Independent reviewers must document timecoded observations for the exact master. Visual continuity, lip movement and unwanted speech still require viewing and listening.
+
+
+**shortdrama-producer-agent (v5.3.0)** is a 100% offline, zero-secret AI video and short-drama compiler implementing the full **Stage 0–9 production closed loop**: a 1-step **Fast Lane** for `≤30s` / `prompt-only` tasks, and full-cycle gating for `>30s` films — 4 first-principles narrative switches & 5-genre routing, generalized material adaptation, rhetoric-to-observable physical translation & IF-THEN surgical fixes (`references/narrative-blueprints.md`, `references/story-and-dialogue-craft.md`, `prep_script_review.py`, `script_lint.py`, and `preflight.py --stage script --review`), visual look-dev & voice audition locks (`voice_cast_check.py`), 4-track soundscape & pre-emptive AI-safe framing, retired-model blacklist & per-shot multi-model pre-render gating + 5-second zero-video-GPU `animatic.py`, 2-shot motion pilots & 5-dimension degradation ladder, cinema mastering (`assemble.py`), entity-grouped HD blind-audit evidence packs (`audit_pack.py`), surgical repair loops, and SHA256 + teardown delivery gates (`preflight.py --stage deliver`).
 
 - **80/20 Extensible Core + Opt-in `packs/`**: Extends `production_manifest.json` while keeping proven checkers (`omni_check.py`, `h3_check.py`, `compile_manifest.py`, `continuity_check.py`, `edit_check.py`, `rough_cut.py`), and isolates optional domain packs (`packs/series/`, `packs/hk-craft/`, `packs/seedance-retrieval/`). Archived `v4.6.0` assets remain recoverable at git tag `archive/v4.6.0-pre-slim`.
 - **Autonomy-Safe Quality Gates**: Under full-autonomy mode, concept symposiums, table reads, animatic checks, 2-shot pilots, and §5 blind audits are dispatched automatically to fresh subagents rather than skipped.
