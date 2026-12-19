@@ -16,8 +16,10 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
+import os
 import pathlib
 import re
 import shutil
@@ -368,6 +370,7 @@ def generate_audit_pack(
     ledger_path: pathlib.Path | None = None,
     extra_cuts: list[float] | None = None,
     delta: float = 0.12,
+    workers: int = 0,
 ) -> dict:
     if not video_path.is_file():
         raise FileNotFoundError(f"待审视频不存在: {video_path}")
@@ -392,8 +395,11 @@ def generate_audit_pack(
     cuts_dir = out_dir / "cuts"
     frames_dir.mkdir(exist_ok=True)
     cuts_dir.mkdir(exist_ok=True)
+    eff_workers = workers if workers > 0 else min(8, os.cpu_count() or 4)
+    eff_workers = max(1, eff_workers)
+
+    # Probe media first (needed for duration/fps validation); run loudness concurrently with segment prep
     media = _probe_media(video_path)
-    loudness = _probe_loudness(video_path)
     segs, cuts, card_wins, sil_wins, hold_wins = _segments_from_inputs(media["duration_s"], manifest, ledger)
     if ledger and "frame_count" in ledger:
         cursor = 0
@@ -407,11 +413,9 @@ def generate_audit_pack(
     if extra_cuts:
         cuts = sorted(set(cuts + extra_cuts))
 
-    # Extract HD mid-frame for every segment (shots + cards)
-    seg_frames: dict[str, list[tuple[str, pathlib.Path]]] = {}
-    all_tiles: list[tuple[str, pathlib.Path]] = []
+    # Build deterministic mid-frame job list (order preserved)
+    frame_jobs: list[tuple[dict, str, float, pathlib.Path]] = []
     sample_midpoints: list[float] = []
-
     for s in segs:
         sid = s["id"]
         s0, s1 = float(s["start_s"]), float(s["end_s"])
@@ -421,17 +425,34 @@ def generate_audit_pack(
             continue
         mid = max(0.05, min(media["duration_s"] - 0.05, (s0 + s1) / 2.0))
         f_png = frames_dir / f"{s['index']:03d}_{sid}_{mid:.2f}s.png"
-        cut_audit_frames.extract_frame(video_path, mid, f_png)
-        label = f"{sid} @{mid:.2f}s"
-        all_tiles.append((label, f_png))
-        seg_frames.setdefault(sid, []).append((label, f_png))
+        frame_jobs.append((s, sid, mid, f_png))
         if s.get("kind", "shot") == "shot":
             sample_midpoints.append(mid)
 
-    crop_probe = _probe_cropdetect(video_path, sample_midpoints[:10], media["width"], media["height"])
-    freezes = _probe_freezes(video_path, media["duration_s"], card_wins, hold_wins)
-    black_flashes = _probe_black_flashes(video_path, media["duration_s"], card_wins)
-    audio_dropouts = _probe_audio_silence_dropouts(video_path, media["duration_s"], card_wins, sil_wins)
+    def _extract_mid(job: tuple[dict, str, float, pathlib.Path]) -> tuple[str, str, pathlib.Path]:
+        _, sid, mid, f_png = job
+        cut_audit_frames.extract_frame(video_path, mid, f_png)
+        return sid, f"{sid} @{mid:.2f}s", f_png
+
+    # Run independent FFmpeg probes + frame extractions concurrently (identical outputs)
+    with ThreadPoolExecutor(max_workers=eff_workers) as ex:
+        fut_loud = ex.submit(_probe_loudness, video_path)
+        fut_crop = ex.submit(_probe_cropdetect, video_path, sample_midpoints[:10], media["width"], media["height"])
+        fut_frz = ex.submit(_probe_freezes, video_path, media["duration_s"], card_wins, hold_wins)
+        fut_blk = ex.submit(_probe_black_flashes, video_path, media["duration_s"], card_wins)
+        fut_aud = ex.submit(_probe_audio_silence_dropouts, video_path, media["duration_s"], card_wins, sil_wins)
+        frame_results = list(ex.map(_extract_mid, frame_jobs))
+        loudness = fut_loud.result()
+        crop_probe = fut_crop.result()
+        freezes = fut_frz.result()
+        black_flashes = fut_blk.result()
+        audio_dropouts = fut_aud.result()
+
+    seg_frames: dict[str, list[tuple[str, pathlib.Path]]] = {}
+    all_tiles: list[tuple[str, pathlib.Path]] = []
+    for sid, label, f_png in frame_results:
+        all_tiles.append((label, f_png))
+        seg_frames.setdefault(sid, []).append((label, f_png))
 
     # Voice cast probe if manifest carries voice data
     voice_report = None
@@ -541,11 +562,14 @@ def generate_audit_pack(
         if out_m:
             matrices.append(out_m)
 
-    # Extract high-res two-stage cut pairs
-    cut_manifest: list[dict] = []
-    for idx, c in enumerate(cuts, 1):
-        if c <= 0.05 or c >= media["duration_s"] - 0.05:
-            continue
+    # Extract high-res two-stage cut pairs (parallelized, order preserved)
+    cut_jobs: list[tuple[int, float]] = [
+        (idx, c) for idx, c in enumerate(cuts, 1)
+        if not (c <= 0.05 or c >= media["duration_s"] - 0.05)
+    ]
+
+    def _build_cut(job: tuple[int, float]) -> dict:
+        idx, c = job
         t_b = max(0.0, min(media["duration_s"] - 0.05, c - delta))
         t_a = max(0.0, min(media["duration_s"] - 0.05, c + delta))
         fb = cuts_dir / f"cut_{idx:02d}_before_{t_b:.2f}s.png"
@@ -554,13 +578,19 @@ def generate_audit_pack(
         cut_audit_frames.extract_frame(video_path, t_a, fa)
         pair_p = cuts_dir / f"cut_{idx:02d}_pair_{c:.2f}s.png"
         ok_pair = cut_audit_frames.build_side_by_side(fb, fa, pair_p)
-        cut_manifest.append({
+        return {
             "cut_index": idx,
             "cut_sec": c,
             "before_png": str(fb),
             "after_png": str(fa),
             "pair_png": str(pair_p) if ok_pair else None,
-        })
+        }
+
+    if cut_jobs and eff_workers > 1:
+        with ThreadPoolExecutor(max_workers=min(eff_workers, len(cut_jobs))) as ex:
+            cut_manifest = list(ex.map(_build_cut, cut_jobs))
+    else:
+        cut_manifest = [_build_cut(j) for j in cut_jobs]
     (cuts_dir / "cut_audit_index.json").write_text(json.dumps(cut_manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
     probes = {
@@ -639,6 +669,7 @@ def main() -> int:
     ap.add_argument("--ledger", help="可选：timeline_ledger.json 路径（提供机器精确分段与切点）")
     ap.add_argument("--cuts", help="可选：额外逗号分隔切点秒数")
     ap.add_argument("--delta", type=float, default=0.12)
+    ap.add_argument("--workers", type=int, default=0, help="并行抽帧与探针线程数（0=自动，1=串行）")
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args()
 
@@ -651,6 +682,7 @@ def main() -> int:
             ledger_path=pathlib.Path(args.ledger).expanduser().resolve() if args.ledger else None,
             extra_cuts=extra_cuts,
             delta=args.delta,
+            workers=args.workers,
         )
     except Exception as exc:
         print(f"[ERROR] {exc}", file=sys.stderr)

@@ -43,6 +43,9 @@ Omni 继承了 Gemini 世界模型与推理能力：**不要写万字堆料长�
 ```bash
 python3 scripts/omni_check.py <prompts.txt> --version 1.2-flash          # T2V/I2V/R2V (3-15s)
 python3 scripts/omni_check.py <prompts.txt> --version 1.2-flash --mode fl2v   # 首尾帧/续写 (3-10s)
+python3 scripts/flow_batch.py lint <prompts.txt> --json                  # 预扫 Flow 风控高敏词（资金/密钥/扫走/否定血腥等）
+python3 scripts/flow_batch.py plan production_manifest.json --out flow_batch_plan.json  # 单波次全量提交计划（离线 dry-run）
+python3 scripts/flow_batch.py verify production_manifest.json --clips-dir clips --json  # 并行校验分辨率/帧率/时长/首帧 RMSE
 ```
 
 ---

@@ -5,9 +5,10 @@
 ## 0. Stage 3–6 前置制作与试拍护栏（先锁圣经与 2 镜小样，再全片开跑）
 
 1. **Stage 3 美术定妆与听觉圣经**：多镜批量生成前，必须先锁齐 **角色三视图 + 核心道具/环境母板（Asset SSOT，严禁把 `v1/` 素材混入 `v2/`）+ 1 张定调图**；同步完成 **每角色 1 句试音 WAV**（锁定唯一 `voice_id`、`pitch=0` 与固定基准 `emotion`）与 `flowmusic`（Lyria 3.5）真实配乐选曲（**严禁正弦波假 BGM**，提示词禁用真实作曲家姓名）。
-2. **Stage 4 渲染前总闸门与动态分镜预演**：运行 `python3 scripts/preflight.py production_manifest.json --stage pre-render`（0 ERROR 后出批量首帧），随后默认执行 `python3 scripts/animatic.py production_manifest.json --out animatic.mp4`（0 视频 GPU，5 秒生成可读节奏预演供用户/盲审子代理验收；仅显式传 `--skip-animatic` 时跳过）。
+2. **Stage 4 渲染前总闸门与动态分镜预演**：运行 `python3 scripts/pipeline.py run --stage 4 --manifest production_manifest.json`（一次性聚合 `scripts/preflight.py` 与 `scripts/flow_batch.py` 风控扫词，0 ERROR 后出批量首帧），随后默认执行 `python3 scripts/animatic.py production_manifest.json --out animatic.mp4`（中间预演 `--encoder auto` 在 macOS 自动优先 `h264_videotoolbox` 且并行分段渲染；母带 `scripts/assemble.py` 仍保持 `libx264` 质量参数不变；仅显式传 `--skip-animatic` 时跳过）。
+   - **Stage 4.5 出片前关键帧实体一致性盲审**：全部首帧落盘后、提交任何视频生成前，先运行 `python3 scripts/pipeline.py keyframe-audit production_manifest.json --out-dir keyframe_audit` 生成拼版总览图、资产对照图、日历核验与敏感词清单，交独立审片员提前拦下角色眼镜/服饰、道具贴纸/键帽错字、昼夜光影与木桌/会议桌等 C2/C3/C5 静态硬伤（零视频返工成本），并以 `scripts/pipeline.py keyframe-verdict-check` 放行。
 3. **Stage 5 金丝雀试拍（2 镜 Motion Pilot）**：批量渲染全部镜头前，先抽取 **2 条最高风险镜头**（1 条正面开口对白特写 + 1 条高难度动作/道具交互镜），用 `0.5s` 间隔抽帧核验动态物理、微表演克制度（90% 静止锚）与无平台风控误杀后，再启动 Stage 6 全量渲染。
-4. **Stage 6 单镜落盘即时 Micro-QA**：每条视频片段下载落盘后立即抽取 `0.5s` 帧图检查伪影/畸变；对含原生对白的 AI 片段跑 `gemini-3.5-transcribe`（或本地 ASR）核查音节口吃与吞字，趁页面/VM 还热当场触发单镜局部重抽（最多 3 次）。
+4. **Stage 6 单镜落盘即时 Micro-QA 与单波次并行核验**：批量渲染前先用 `scripts/flow_batch.py plan` 生成单波次提交计划（自动接入 `scripts/pipeline.py cache` 内容哈希缓存，返工/重跑跳过未变更 `HIT` 镜）；成片落盘后先跑 `scripts/flow_batch.py verify` 并行核查分辨率、帧率、时长与 `t=0.0s` 首帧像素 RMSE（模型仅复核异常项与 `0.5s` 抽帧），对含原生对白的 AI 片段跑 `gemini-3.5-transcribe`（或本地 ASR）核查音节口吃与吞字，趁页面/VM 还热当场触发单镜局部重抽（最多 3 次）。
 
 ---
 
@@ -38,7 +39,8 @@
 
 1. **禁止低清全片缩略图或 3 帧抽检替代连续动作核验**：所有新渲视频片段须先输出 `0.5s` 间隔抽帧图核验动作连贯性。
 2. **一键产出高信噪比审计证据包（`scripts/audit_pack.py`）**：
-   - 运行 `python3 scripts/audit_pack.py final.mp4 --out-dir audit_pack --manifest production_manifest.json --ledger final_timeline_ledger.json`，自动生成：① **物理探针 `physical_probes.json`**（SHA256 / CFR / 音画尾差 / 响度与削波 / `cropdetect` 黑边 / `freezedetect >2s` / `blackdetect` 闪黑 / `voice_cast_check` / `audio_dropouts`）；② **实体聚类高清横排对比图**（按 `refs` 分组产出 `qa_char_*.png`、`qa_prop_*.png`、`qa_loc_*.png` + `[REF]` 首格，及全片总览 `qa_all_shots_hd.png`）；③ **两段式精准 Seek 切点对照图**（`cuts/cut_NN_pair_*.png`，规避 `-0.04s` 关键帧四舍五入假对齐）；④ **对抗式盲审 Prompt 模板 `blind_audit_prompt.md`** 与 `audit_verdict_template.json`。
+   - 运行 `python3 scripts/audit_pack.py final.mp4 --out-dir audit_pack --manifest production_manifest.json --ledger final_timeline_ledger.json`（内部已对独立 FFmpeg 探针、分段抽帧与切点对照图多线程并行加速，产出与串行完全一致），自动生成：① **物理探针 `physical_probes.json`**（SHA256 / CFR / 音画尾差 / 响度与削波 / `cropdetect` 黑边 / `freezedetect >2s` / `blackdetect` 闪黑 / `voice_cast_check` / `audio_dropouts`）；② **实体聚类高清横排对比图**（按 `refs` 分组产出 `qa_char_*.png`、`qa_prop_*.png`、`qa_loc_*.png` + `[REF]` 首格，及全片总览 `qa_all_shots_hd.png`）；③ **两段式精准 Seek 切点对照图**（`cuts/cut_NN_pair_*.png`，规避 `-0.04s` 关键帧四舍五入假对齐）；④ **对抗式盲审 Prompt 模板 `blind_audit_prompt.md`** 与 `audit_verdict_template.json`。
+   - 长片/多场次可追加 `python3 scripts/pipeline.py scene-audit` 按场次并行切分盲审任务，并用 `scripts/pipeline.py scene-merge` 合并结果；**任一审片员交回裁决前须先自跑 `scripts/pipeline.py verdict-check`**，避免缺 `MM:SS` 时间戳或字段导致 Stage 9 打回返工。
 3. **强制独立盲审与分级外科修复环（零自审放行）**：
    - 将 `audit_pack` 交由**全新无上下文独立多模态子代理**按 C1–C5（技术响度 / 跨镜实体 / 时间线声线 / 音画切点 / 画面洁净零角标）对抗盲审，产出 `audit_verdict.json`（含 `independent_auditor: true` 与精确 `video_sha256`）。
    - 若判 **`FAIL`**：严格按序走**分级修复 + 五维降维止损**（详见 `references/continuity-av-protocol.md` §三.4）——① **Tier 1 零算力本地修补**（局部干净帧 `overlay` / 截留崩坏前的干净前段如前 3s 直接切镜 / 裁掉 >2s 静帧 / 改坏字卡 / 重换单句 TTS / 改 `timeline_ledger` 重混母带，成本 = 0 GPU）；② **Tier 2 定向单镜补拍**（仅重抽确认崩坏的 1–3 条镜头，严守单镜 3 次硬止损与结果态/遮挡/首尾帧降维）；修复重装后**必须把新版与改动摘要交回同一独立审片子代理做差异复审（Diff Re-Audit）**并更新最新 `video_sha256`，严禁无复审直接改完发货。
