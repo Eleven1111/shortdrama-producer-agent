@@ -12,7 +12,9 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
+import os
 import pathlib
 import shutil
 import subprocess
@@ -22,6 +24,40 @@ if __package__:
     from . import assemble
 else:
     import assemble
+
+_VT_AVAILABLE: dict[str, bool] = {}
+
+
+def _detect_videotoolbox(ffmpeg_bin: str) -> bool:
+    """Probe once whether h264_videotoolbox actually encodes on this host (CI/Linux safe fallback)."""
+    cached = _VT_AVAILABLE.get(ffmpeg_bin)
+    if cached is not None:
+        return cached
+    ok = False
+    if sys.platform == "darwin":
+        proc = subprocess.run(
+            [
+                ffmpeg_bin, "-v", "error", "-nostdin",
+                "-f", "lavfi", "-i", "color=c=black:s=64x64:d=0.1:r=24",
+                "-frames:v", "1", "-c:v", "h264_videotoolbox",
+                "-pix_fmt", "yuv420p", "-f", "null", "-",
+            ],
+            capture_output=True, check=False,
+        )
+        ok = proc.returncode == 0
+    _VT_AVAILABLE[ffmpeg_bin] = ok
+    return ok
+
+
+def resolve_video_encoder(ffmpeg_bin: str, mode: str = "auto") -> list[str]:
+    """Return ffmpeg video encoder args for intermediate animatic renders (never alters assemble.py master)."""
+    if mode == "libx264":
+        return ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "24"]
+    if mode == "videotoolbox":
+        return ["-c:v", "h264_videotoolbox", "-b:v", "1800k", "-allow_sw", "1"]
+    if _detect_videotoolbox(ffmpeg_bin):
+        return ["-c:v", "h264_videotoolbox", "-b:v", "1800k"]
+    return ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "24"]
 
 
 def _find_font(size: int, light: bool = False):
@@ -218,6 +254,8 @@ def render_animatic(
     height: int | None = None,
     work_dir: pathlib.Path | None = None,
     dry_run: bool = False,
+    encoder: str = "auto",
+    workers: int = 0,
 ) -> dict:
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     plan = build_animatic_plan(manifest, manifest_path.parent, fps=fps, width=width, height=height)
@@ -234,8 +272,11 @@ def render_animatic(
     wdir.mkdir(parents=True, exist_ok=True)
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
-    seg_mp4s: list[pathlib.Path] = []
-    for seg in plan["segments"]:
+    enc_args = resolve_video_encoder(ffmpeg_bin, encoder)
+    eff_workers = workers if workers > 0 else min(8, os.cpu_count() or 4)
+    eff_workers = max(1, min(eff_workers, max(1, len(plan["segments"]))))
+
+    def _render_seg(seg: dict) -> pathlib.Path:
         png = wdir / f"seg_{seg['index']:03d}_{seg['id']}.png"
         mp4 = wdir / f"seg_{seg['index']:03d}_{seg['id']}.mp4"
         bg = pathlib.Path(seg["bg_image"]) if seg["bg_image"] else None
@@ -254,7 +295,7 @@ def render_animatic(
                 ffmpeg_bin, "-y", "-v", "error",
                 "-loop", "1", "-framerate", str(plan["fps"]), "-i", str(png),
                 "-frames:v", str(round(seg["duration_s"] * plan["fps"])),
-                "-c:v", "libx264", "-preset", "ultrafast", "-crf", "24",
+                *enc_args,
                 "-pix_fmt", "yuv420p", "-r", str(plan["fps"]), "-an", str(mp4),
             ]
         else:
@@ -262,11 +303,17 @@ def render_animatic(
             cmd = [
                 ffmpeg_bin, "-y", "-v", "error",
                 "-f", "lavfi", "-i", f"color=c={col}:s={plan['width']}x{plan['height']}:d={seg['duration_s']:.3f}:r={plan['fps']}",
-                "-c:v", "libx264", "-preset", "ultrafast", "-crf", "24",
+                *enc_args,
                 "-pix_fmt", "yuv420p", "-an", str(mp4),
             ]
         subprocess.run(cmd, check=True)
-        seg_mp4s.append(mp4)
+        return mp4
+
+    if eff_workers > 1:
+        with ThreadPoolExecutor(max_workers=eff_workers) as ex:
+            seg_mp4s = list(ex.map(_render_seg, plan["segments"]))
+    else:
+        seg_mp4s = [_render_seg(s) for s in plan["segments"]]
 
     concat_txt = wdir / "concat.txt"
     concat_txt.write_text("\n".join(f"file '{p.resolve()}'" for p in seg_mp4s) + "\n", encoding="utf-8")
@@ -312,7 +359,14 @@ def render_animatic(
     )
 
     ledger_path.write_text(json.dumps(plan, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    return {"status": "ok", "out": str(out_path), "timeline_json": str(ledger_path), "plan": plan}
+    return {
+        "status": "ok",
+        "out": str(out_path),
+        "timeline_json": str(ledger_path),
+        "encoder": enc_args[1],
+        "workers": eff_workers,
+        "plan": plan,
+    }
 
 
 def main() -> int:
@@ -323,6 +377,9 @@ def main() -> int:
     ap.add_argument("--width", type=int, default=None)
     ap.add_argument("--height", type=int, default=None)
     ap.add_argument("--work-dir", help="中间临时工作目录")
+    ap.add_argument("--encoder", choices=["auto", "videotoolbox", "libx264"], default="auto",
+                    help="预演中间编码器（auto 在 macOS 优先 h264_videotoolbox，否则回退 libx264）")
+    ap.add_argument("--workers", type=int, default=0, help="并行渲染片段线程数（0=自动，1=串行）")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args()
@@ -336,6 +393,8 @@ def main() -> int:
             height=args.height,
             work_dir=pathlib.Path(args.work_dir).expanduser().resolve() if args.work_dir else None,
             dry_run=args.dry_run,
+            encoder=args.encoder,
+            workers=args.workers,
         )
     except Exception as exc:
         print(f"[ERROR] {exc}", file=sys.stderr)
