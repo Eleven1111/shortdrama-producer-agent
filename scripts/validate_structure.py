@@ -76,6 +76,8 @@ REQUIRED_PHRASES = {
         (r'静音测试', 'Mute Test 静音视觉检验'),
         (r'早切 2 秒', 'Button 早切法则'),
         (r'50 分制', '50 分制放行闸门'),
+        (r'turning_driver', '麦基驱动机制字段'),
+        (r'value_tier', '四阶对抗光谱字段'),
     ],
     'references/animation-and-emotional-short.md': [
         (r'Want / Need', 'Want/Need 内生双引擎'),
@@ -89,6 +91,8 @@ REQUIRED_PHRASES = {
         (r'False Confirmation', '顺向验证陷阱高概念反转四拍'),
         (r'Story & Subtext Gate', '纯叙事与潜台词前置门禁'),
         (r'Zero-Context Viewer Test', '零背景盲读测试'),
+        (r'两善相权', '麦基真困境二元门禁'),
+        (r'反思想', '主控思想与反思想前置占优'),
     ],
     'references/story-and-dialogue-craft.md': [
         (r'尺度防火墙', 'Stage 1–2 与 Stage 4 尺度防火墙'),
@@ -98,6 +102,11 @@ REQUIRED_PHRASES = {
         (r'IF-THEN 外科手术表', '剧本平庸病 IF-THEN 外科手术表'),
         (r'prep_script_review\.py', '双盲推敲预检工具契约'),
         (r'Scene-to-Shot', 'Stage 2 到 Stage 4 多镜桥接律'),
+        (r'主控思想', '麦基主控思想硬审计'),
+        (r'最小保守', '最小保守行动律与鸿沟'),
+        (r'否定之否定', '四阶对抗光谱否定之否定'),
+        (r'解说弹药化', '解说弹药化对白法则'),
+        (r'真困境', '两善/两害真困境检验'),
     ],
     'references/cinematography-and-blocking.md': [
         (r'Unified Dramatic Unit', 'AI 戏剧单元切镜律'),
