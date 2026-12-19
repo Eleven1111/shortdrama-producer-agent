@@ -25,6 +25,49 @@ REQUIRED_KEYS = (
 VALID_PROP_STATUS = {"planted", "triggered", "destroyed"}
 DESTROYED_QUALIFIER_RE = re.compile(r"(?:已毁|已损毁|已消耗|破损|失效|destroyed|consumed|broken)", re.I)
 STR_MECH_TAG_RE = re.compile(r"\[([^\]]{1,40})\]")
+VALUE_TURN_SPLIT_RE = re.compile(r"\s*(?:->|→)\s*")
+TURNING_DRIVER_ALIASES = {
+    "action": "action",
+    "行动": "action",
+    "revelation": "revelation",
+    "揭示": "revelation",
+}
+VALUE_TIER_ALIASES = {
+    "positive": "positive",
+    "+": "positive",
+    "正面": "positive",
+    "contrary": "contrary",
+    "相反": "contrary",
+    "contradictory": "contradictory",
+    "矛盾": "contradictory",
+    "negation": "negation",
+    "negation_of_negation": "negation",
+    "--": "negation",
+    "否定之否定": "negation",
+}
+
+
+def _parse_value_turn(raw: object) -> tuple[str, str] | None:
+    s = str(raw).strip()
+    if not s:
+        return None
+    parts = VALUE_TURN_SPLIT_RE.split(s, maxsplit=1)
+    if len(parts) != 2:
+        return None
+    start_v, end_v = parts[0].strip().lower(), parts[1].strip().lower()
+    if not start_v or not end_v:
+        return None
+    return start_v, end_v
+
+
+def _normalize_turning_driver(raw: object) -> str | None:
+    key = str(raw).strip().lower()
+    return TURNING_DRIVER_ALIASES.get(key)
+
+
+def _normalize_value_tier(raw: object) -> str | None:
+    key = str(raw).strip().lower()
+    return VALUE_TIER_ALIASES.get(key)
 
 
 def _extract_mechanism_key(item: object) -> str:
@@ -177,15 +220,23 @@ def validate_world_state(state: dict, *, outline_text: str | None = None) -> dic
                 )
                 break
 
-    # 5. Optional episode_plan hook diversity & paywall early-cut audit
+    # 5. Optional episode_plan hook diversity, paywall early-cut & McKee progression audits
     ep_plan = state.get("episode_plan")
     ep_plan_count = 0
+    nonevent_episodes = 0
+    turning_drivers_logged = 0
+    value_tiers_logged = 0
     if isinstance(ep_plan, list) and ep_plan:
         ep_plan_count = len(ep_plan)
         hook_types: list[str] = []
+        turning_drivers: list[str | None] = []
+        value_tiers: list[str | None] = []
         for idx, ep in enumerate(ep_plan):
             if not isinstance(ep, dict):
                 errors.append(f"episode_plan[{idx}] 必须为对象")
+                hook_types.append("")
+                turning_drivers.append(None)
+                value_tiers.append(None)
                 continue
             ep_num = ep.get("ep", idx + 1)
             htype = str(ep.get("cliffhanger_type") or "").strip().lower()
@@ -194,6 +245,50 @@ def validate_world_state(state: dict, *, outline_text: str | None = None) -> dic
                 warnings.append(
                     f"付费卡点集 Ep {ep_num} 未停在爆前一拍（stops_before_payoff=false）—— 卡点集必须早切 2 秒留悬念"
                 )
+
+            raw_turn = ep.get("value_turn")
+            if raw_turn is not None and str(raw_turn).strip():
+                parsed_turn = _parse_value_turn(raw_turn)
+                if parsed_turn is None:
+                    warnings.append(
+                        f"episode_plan Ep {ep_num} 的 value_turn=`{raw_turn}` 无法解析（期望格式如 `+ -> -` 或 `-→+`）"
+                    )
+                elif parsed_turn[0] == parsed_turn[1]:
+                    nonevent_episodes += 1
+                    errors.append(
+                        f"麦基废戏门禁（Nonevent）：episode_plan Ep {ep_num} 的 value_turn=`{raw_turn}` 首尾极性未变化"
+                        " —— 必须制造价值翻转或合并进相邻场次"
+                    )
+
+            raw_driver = ep.get("turning_driver")
+            if raw_driver is not None and str(raw_driver).strip():
+                norm_driver = _normalize_turning_driver(raw_driver)
+                if norm_driver is None:
+                    warnings.append(
+                        f"episode_plan Ep {ep_num} 的 turning_driver=`{raw_driver}` 非法（允许：action/行动、revelation/揭示）"
+                    )
+                    turning_drivers.append(None)
+                else:
+                    turning_drivers_logged += 1
+                    turning_drivers.append(norm_driver)
+            else:
+                turning_drivers.append(None)
+
+            raw_tier = ep.get("value_tier")
+            if raw_tier is not None and str(raw_tier).strip():
+                norm_tier = _normalize_value_tier(raw_tier)
+                if norm_tier is None:
+                    warnings.append(
+                        f"episode_plan Ep {ep_num} 的 value_tier=`{raw_tier}` 非法"
+                        "（允许：positive/+/正面、contrary/相反、contradictory/矛盾、negation/negation_of_negation/--/否定之否定）"
+                    )
+                    value_tiers.append(None)
+                else:
+                    value_tiers_logged += 1
+                    value_tiers.append(norm_tier)
+            else:
+                value_tiers.append(None)
+
         for i in range(len(hook_types) - 2):
             h0, h1, h2 = hook_types[i], hook_types[i + 1], hook_types[i + 2]
             if h0 and h0 == h1 == h2:
@@ -202,6 +297,31 @@ def validate_world_state(state: dict, *, outline_text: str | None = None) -> dic
                     " —— 切换悬念类型（身份揭晓/危机突袭/倒计时/背叛反水/道具异变）"
                 )
                 break
+
+        for i in range(len(turning_drivers) - 2):
+            d0, d1, d2 = turning_drivers[i], turning_drivers[i + 1], turning_drivers[i + 2]
+            if d0 == d1 == d2 == "revelation":
+                errors.append(
+                    f"麦基驱动单一红线：episode_plan 第 {i + 1}–{i + 3} 集连续 3 集为 `revelation`（揭示）驱动"
+                    " —— 必须穿插 `action`（行动）驱动翻转"
+                )
+                break
+
+        valid_tiers = [t for t in value_tiers if t is not None]
+        if len(valid_tiers) >= 4:
+            for i in range(len(value_tiers) - 3):
+                t0, t1, t2, t3 = value_tiers[i : i + 4]
+                if t0 is not None and t0 == t1 == t2 == t3:
+                    warnings.append(
+                        f"对抗层级停滞预警：episode_plan 第 {i + 1}–{i + 4} 集连续 4 集停留在 `{t0}` 阶层"
+                        " —— 沿 positive → contrary → contradictory → negation 深化冲突"
+                    )
+                    break
+            if len(set(valid_tiers)) <= 2 and "negation" not in valid_tiers:
+                warnings.append(
+                    f"两极乒乓疲劳预警：episode_plan 已标 {len(valid_tiers)} 集仅在 {sorted(set(valid_tiers))} "
+                    "阶层间往复且从未触及 `negation`（否定之否定）—— 建议推进双重负面或自我异化"
+                )
 
     # 6. Optional dramatic_ledger (HK Dramatic Ledger: scene_meat / power_shift / info_gap / ticking_clock)
     dramatic_ledger = state.get("dramatic_ledger")
@@ -249,6 +369,9 @@ def validate_world_state(state: dict, *, outline_text: str | None = None) -> dic
             "chekhov_props": len(seen_prop_ids),
             "twist_mechanisms_logged": len(mech_keys),
             "episode_plan_rows": ep_plan_count,
+            "nonevent_episodes": nonevent_episodes,
+            "turning_drivers_logged": turning_drivers_logged,
+            "value_tiers_logged": value_tiers_logged,
             "dramatic_ledger_scenes": dramatic_scenes,
             **outline_metrics,
         },
