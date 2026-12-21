@@ -1,18 +1,18 @@
 ---
 name: shortdrama-producer
-description: "AI 短剧与视频制片编译器（v5.4.0）：Stage 0–9 完整端到端制片闭环（≤30s 快车道、Stage 1–2 四大第一性原理叙事开关/广义素材改编/去修辞物理翻译与双盲预检、Stage 3 定妆试音配乐、Stage 4 四轨声景/前置降维/退役模型门禁与 5s animatic、Stage 5–6 试拍与五维降维止损、Stage 7 选材精剪与按帧合成、Stage 8 配音抽查与成片盲审、Stage 9 逐项证据核验）。"
+description: "AI 短剧与视频制片编译器（v5.5.0）：Stage 0–9 完整端到端制片闭环（≤30s 快车道、Stage 1–2 四大第一性原理叙事开关/广义素材改编/去修辞物理翻译与双盲预检、Stage 3 定妆试音配乐、Stage 4 四轨声景/前置降维/退役模型门禁与 5s animatic、Stage 5–6 试拍与五维降维止损、Stage 7 选材精剪与按帧合成、Stage 8 配音抽查与成片盲审、Stage 9 逐项证据核验）。"
 license: MIT
 user-invocable: true
 tags: [seedance, gemini-omni, minimax-h3, google-flow, video-prompt, short-drama, workflow, compiler, voice-lock]
 metadata:
-  version: "5.4.0"
+  version: "5.5.0"
   copyright: "Copyright (c) 2026 Eleven1111"
   author:
     name: "Eleven1111"
     github: "https://github.com/Eleven1111"
 ---
 
-# shortdrama-producer (v5.4.0)
+# shortdrama-producer (v5.5.0)
 
 > 由 `scripts/build_entrypoints.py` 单源生成。**按需加载原则**：每次任务只读取命中的体裁/工艺卡与目标引擎方言卡，禁止全量通读 `references/` 或 `packs/`。
 
