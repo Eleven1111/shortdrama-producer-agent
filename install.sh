@@ -156,7 +156,7 @@ echo "  ./install.sh --target repo --repo /path/to/your/project"
 # the first time someone asks for a video.
 echo ""
 if command -v python3 >/dev/null 2>&1; then
-  echo "✅ python3 found — retrieval over 7,824 real production prompts is enabled."
+  echo "✅ python3 found — retrieval over the bundled local corpus is enabled."
 else
   echo "⚠️  python3 NOT found."
   echo "    The agent still works, but skips Step 2 (retrieval of real production"

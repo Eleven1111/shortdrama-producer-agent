@@ -15,7 +15,7 @@
 退出码：0 = 通过；1 = 存在 error。警告不影响退出码。
 """
 from __future__ import annotations
-import argparse, json, re, sys
+import argparse, json, pathlib, re, sys
 
 HEADER_SHOT = re.compile(r"^#\s*shot\s+(\d+)\s*/\s*(\d+)\s*\|(.*)$", re.IGNORECASE)
 HEADER_FROM = re.compile(r"\bfrom\s+shot\s+(\d+)\b", re.IGNORECASE)
@@ -23,6 +23,36 @@ HEADER_START = re.compile(r"^#\s*start state\s*[:：]\s*(.*)$", re.IGNORECASE)
 HEADER_END = re.compile(r"^#\s*end state\s*[:：]\s*(.*)$", re.IGNORECASE)
 HEADER_CONTINUITY = re.compile(r"^#\s*(start|end) continuity\s*[:：]\s*(.*)$", re.IGNORECASE)
 HEADER_GLOSSARY = re.compile(r"^#\s*entity glossary\s*[:：]\s*(.*)$", re.IGNORECASE)
+HEADER_CAST = re.compile(r"^#\s*cast\s*[:：]\s*(.*)$", re.IGNORECASE)
+AT_HANDLE_EN_RE = re.compile(r"(?<![A-Za-z0-9_.])@([A-Za-z][A-Za-z0-9_]*)")
+AT_HANDLE_ZH_RE = re.compile(
+    r"(?<![A-Za-z0-9_])@([\u4e00-\u9fff]{2,4})(?=[走跑站坐看说问喊拿举推拉进出转回低抬笑哭向在和与跟对把被，。！？、：:\s]|$)"
+)
+OFFSCREEN_CUE_RE = re.compile(r"\b(?:off[- ]?screen|off[- ]?camera|voice[- ]?over|VO)\b|画外音|声画外", re.I)
+CLAUSE_SPLIT_RE = re.compile(r"(?:[,;，；。！？\n]+|\b(?:as|while|whereas)\b|同时)")
+NON_CHAR_ANCHOR_PREFIX_RE = re.compile(
+    r"^(?:prop|loc|location|set|env|bg|bgm|sfx|obj|item|veh|vehicle|wardrobe|costume|scene|room)[_-]",
+    re.I,
+)
+HAND_KEY_RE = re.compile(r"(?:^|[._-])(?:left_hand|right_hand|hands?|in_hand|holder|holding|carry|carrying)(?:$|[._-])", re.I)
+HAND_VAL_HELD_RE = re.compile(r"\b(?:in_hand|holding)\b|手持|手里|握着", re.I)
+EMPTY_HAND_VAL_RE = re.compile(r"^(?:empty|none|free|open|clear|nothing|null|n/a|空|无|空手)$", re.I)
+TWO_HANDED_ACTION_RE = re.compile(
+    r"\b(?:climbs?|climbing|scales?\s+the|ties?\s+(?:a\s+)?(?:knot|rope)|binds?|grapples?|wrestles?|"
+    r"hoists?|pulls?\s+(?:the\s+)?rope|both\s+hands|two[- ]handed)\b"
+    r"|攀爬|翻墙|双手紧握|双手系|双手|搏斗|扭打|系紧",
+    re.I,
+)
+TWO_HAND_NEG_RE = re.compile(
+    r"\b(?:does\s+not|doesn't|do\s+not|don't|did\s+not|didn't|never|not|without)\s+"
+    r"(?:climb(?:s|ing)?|scale(?:s|ing)?|tie(?:s|ing)?|bind(?:s|ing)?|grapple(?:s|ing)?|wrestle(?:s|ing)?|hoist(?:s|ing)?)"
+    r"|(?:没有|未|不|别)(?:攀爬|翻墙|双手|搏斗|扭打)",
+    re.I,
+)
+STOW_PROP_RE = re.compile(
+    r"\b(?:pockets?|stows?|tucks?\s+away|sets?\s+(?:it\s+)?down|puts?\s+(?:it\s+)?(?:down|away|into)|drops?|places?\s+.{0,25}\s+on)\b|放进|塞进|放下|收起|装入",
+    re.I,
+)
 TIME_JUMP = re.compile(r"^(?:衔接|transition)\s*[:：]\s*(?:时间跳跃|time jump|time cut)(?:$|\s)", re.IGNORECASE)
 ANCHOR = re.compile(r"<<<([^<>]+)>>>")
 VERSION_SUFFIX = re.compile(r"_v\d+$", re.IGNORECASE)
@@ -44,6 +74,7 @@ SYNONYM_GROUPS: tuple[tuple[str, ...], ...] = (
 STOP = set("的 了 在 是 和 与 a an the of to with and then as on in at from into "
            "camera shot scene continues now state 同 上镜 上一镜 本镜".split())
 
+
 def content_signals(text: str) -> tuple[set[str], set[str]]:
     """返回 (拉丁词集合, 汉字二元组集合)。中文无分词，用 bigram 做实质重叠判定。"""
     latin = {w.lower() for w in re.findall(r"[A-Za-z_]+", text)
@@ -54,6 +85,7 @@ def content_signals(text: str) -> tuple[set[str], set[str]]:
         run = "".join(ch for ch in run if ch not in "的了在是和与")
         bigrams.update(run[i:i + 2] for i in range(len(run) - 1))
     return latin, bigrams
+
 
 def parse_continuity(raw: str) -> dict[str, str]:
     def unique_fields(pairs):
@@ -97,6 +129,75 @@ def parse_glossary(raw: str) -> dict[str, list[str]]:
     return cleaned
 
 
+def _extract_clause_character_refs(
+    clause: str,
+    *,
+    asset_kinds: dict[str, str] | None = None,
+    known_names: set[str] | None = None,
+) -> list[str]:
+    """Extract character references from a single clause, filtering out props/locations and off-screen mentions."""
+    if OFFSCREEN_CUE_RE.search(clause):
+        return []
+    refs: list[str] = []
+    kinds = asset_kinds or {}
+
+    for raw_anchor in ANCHOR.findall(clause):
+        name = raw_anchor.strip()
+        if not name:
+            continue
+        base = VERSION_SUFFIX.sub("", name)
+        k = (kinds.get(name) or kinds.get(base) or "").lower()
+        if k and k not in {"char", "character", "actor", "person"}:
+            continue
+        if not k and NON_CHAR_ANCHOR_PREFIX_RE.match(name):
+            continue
+        refs.append(name)
+
+    for en_handle in AT_HANDLE_EN_RE.findall(clause):
+        k = (kinds.get(en_handle) or "").lower()
+        if k and k not in {"char", "character", "actor", "person"}:
+            continue
+        refs.append(en_handle)
+
+    # Chinese @handles: match known cast names longest-first, else heuristic 2-4 CJK chars before verb/punct
+    zh_matched_spans: list[tuple[int, int]] = []
+    if known_names:
+        cjk_names = sorted((n for n in known_names if re.search(r"[\u4e00-\u9fff]", n)), key=len, reverse=True)
+        for nm in cjk_names:
+            for m in re.finditer(r"(?<![A-Za-z0-9_])@" + re.escape(nm), clause):
+                refs.append(nm)
+                zh_matched_spans.append((m.start(), m.end()))
+
+    for m in AT_HANDLE_ZH_RE.finditer(clause):
+        if any(a <= m.start() < b for a, b in zh_matched_spans):
+            continue
+        refs.append(m.group(1))
+
+    return refs
+
+
+def _check_two_handed_without_stow(start_cont: dict, body: str) -> list[str]:
+    held_items: list[str] = []
+    for k, v in start_cont.items():
+        val_s = str(v).strip()
+        if not val_s or EMPTY_HAND_VAL_RE.match(val_s):
+            continue
+        if HAND_KEY_RE.search(str(k)) or HAND_VAL_HELD_RE.search(val_s):
+            held_items.append(f"{k}={val_s}")
+    if not held_items:
+        return []
+
+    cleaned_body = TWO_HAND_NEG_RE.sub(" ", body)
+    two_m = TWO_HANDED_ACTION_RE.search(cleaned_body)
+    if not two_m:
+        return []
+    stow_m = STOW_PROP_RE.search(cleaned_body)
+    # Stow action MUST precede the two-handed action
+    if stow_m and stow_m.start() < two_m.start():
+        return []
+    return held_items
+
+
 def parse_shots(text: str, extra_glossary: dict[str, list[str]] | None = None) -> list[dict]:
     shots: list[dict] = []
     cur: dict | None = None
@@ -127,6 +228,7 @@ def parse_shots(text: str, extra_glossary: dict[str, list[str]] | None = None) -
                 "text": {},
                 "continuity": {},
                 "anchors": set(),
+                "cast": None,
                 "body_lines": [],
                 "glossary": glossary,
                 "errors": ["序列头包含多个 from shot 引用"] if len(refs) > 1 else [],
@@ -136,6 +238,30 @@ def parse_shots(text: str, extra_glossary: dict[str, list[str]] | None = None) -
             shots.append(cur)
             continue
         if cur is None:
+            continue
+        if cmatch := HEADER_CAST.match(line):
+            if cur["cast"] is not None:
+                cur["errors"].append("序列头重复 # cast 行")
+            raw_cast = cmatch.group(1).strip()
+            cast_items: set[str] = set()
+            parsed_json = False
+            if raw_cast.startswith("[") and raw_cast.endswith("]"):
+                try:
+                    parsed_cast = json.loads(raw_cast)
+                    if isinstance(parsed_cast, list):
+                        cast_items = {str(x).strip().lstrip("@").strip("<>") for x in parsed_cast if str(x).strip()}
+                        parsed_json = True
+                except ValueError:
+                    raw_cast = raw_cast[1:-1].strip()
+            elif raw_cast.startswith("[") or raw_cast.endswith("]"):
+                cur["errors"].append(f"# cast 括号未闭合: `{raw_cast}`")
+                raw_cast = raw_cast.strip("[]").strip()
+            if not parsed_json:
+                for tok in re.split(r"[,，、\s]+", raw_cast):
+                    tok = tok.strip().strip('"\'').lstrip("@").strip("<>")
+                    if tok and tok.lower() not in {"none", "无"}:
+                        cast_items.add(tok)
+            cur["cast"] = cast_items
             continue
         cur["body_lines"].append(line)
         cur["anchors"].update(a.strip() for a in ANCHOR.findall(line))
@@ -157,7 +283,7 @@ def parse_shots(text: str, extra_glossary: dict[str, list[str]] | None = None) -
     return shots
 
 
-def check(shots: list[dict]) -> tuple[list[str], list[str]]:
+def check(shots: list[dict], *, asset_kinds: dict[str, str] | None = None) -> tuple[list[str], list[str]]:
     errors: list[str] = []
     warns: list[str] = []
     if not shots:
@@ -242,7 +368,125 @@ def check(shots: list[dict]) -> tuple[list[str], list[str]]:
                     f"跨镜实体同义词漂移: 镜 {first_n} 用 `{first_term}`，"
                     f"镜 {other_n} 用 `{other_term}`（请统一正典英文名）"
                 )
+
+    # 出镜名单对齐检查（Cast-in-Look，按分句局部豁免 VO，过滤道具/场景锚）与双手动作前道具收纳检查
+    all_known_cast: set[str] = set()
+    for shot in shots:
+        if shot.get("cast"):
+            all_known_cast.update(shot["cast"])
+
+    for shot in shots:
+        body_lines = shot.get("body_lines") or []
+        body = "\n".join(body_lines)
+        declared_cast = shot.get("cast")
+        if declared_cast is not None:
+            norm_cast = {VERSION_SUFFIX.sub("", c).lower() for c in declared_cast}
+            missing_seen: set[str] = set()
+            for bline in body_lines:
+                for clause in CLAUSE_SPLIT_RE.split(bline):
+                    if not clause.strip():
+                        continue
+                    for ref_name in _extract_clause_character_refs(
+                        clause, asset_kinds=asset_kinds, known_names=all_known_cast
+                    ):
+                        base_ref = VERSION_SUFFIX.sub("", ref_name).lower()
+                        if base_ref not in norm_cast and base_ref not in missing_seen:
+                            missing_seen.add(base_ref)
+                            warns.append(
+                                f"镜 {shot['n']}: 正文引用角色 `{ref_name}` 但未列入 `# cast` 出镜名单"
+                                "（若为画外音请显式标 off-screen / VO，否则视频模型易凭空刷出路人）"
+                            )
+
+        start_cont = shot.get("continuity", {}).get("start") or {}
+        held_items = _check_two_handed_without_stow(start_cont, body)
+        if held_items:
+            warns.append(
+                f"镜 {shot['n']}: 起态持物（{', '.join(held_items[:2])}）却包含双手动作且未写收纳/放下过渡，"
+                "易导致道具瞬移或三手穿模"
+            )
     return errors, warns
+
+
+def check_manifest(manifest: dict, manifest_dir: pathlib.Path | None = None) -> dict:
+    """Run continuity checks directly on a production_manifest.json (characters, continuity, handoffs)."""
+    errors: list[str] = []
+    warns: list[str] = []
+    shots = manifest.get("shots") or []
+    if not shots:
+        return {"errors": errors, "warnings": warns}
+
+    asset_kinds: dict[str, str] = {}
+    for aid, acfg in (manifest.get("assets") or {}).items():
+        if isinstance(acfg, dict) and acfg.get("kind"):
+            asset_kinds[str(aid)] = str(acfg["kind"])
+    known_cast: set[str] = set((manifest.get("cast") or {}).keys())
+    for sh in shots:
+        for ch in sh.get("characters") or []:
+            if str(ch).strip():
+                known_cast.add(str(ch).strip().lstrip("@"))
+
+    # 1. Adjacent structured continuity handoffs
+    for prev, cur in zip(shots, shots[1:]):
+        p_id = str(prev.get("id") or "?")
+        c_id = str(cur.get("id") or "?")
+        c_ed = cur.get("editorial") or {}
+        if c_ed.get("cut_type") == "time_jump":
+            continue
+        p_cont = (prev.get("post") or {}).get("continuity") or {}
+        c_cont = (cur.get("post") or {}).get("continuity") or {}
+        if p_cont.get("track") and c_cont.get("track") and p_cont["track"] != c_cont["track"]:
+            continue
+        before = p_cont.get("end") or {}
+        after = c_cont.get("start") or {}
+        for field in sorted(before.keys() & after.keys()):
+            if before[field] != after[field]:
+                errors.append(f"镜 {p_id} → {c_id}: {field} 状态冲突（{before[field]} → {after[field]}）")
+
+    # 2. Per-shot cast-in-look & two-handed prop stowage
+    for sh in shots:
+        sid = str(sh.get("id") or "?")
+        chunks: list[str] = []
+        for f in ("body", "prompt"):
+            if isinstance(sh.get(f), str) and sh[f].strip():
+                chunks.append(sh[f].strip())
+        if manifest_dir and sh.get("prompt_file"):
+            p = pathlib.Path(str(sh["prompt_file"]))
+            if not p.is_absolute():
+                p = manifest_dir / p
+            if p.is_file():
+                chunks.append(p.read_text(encoding="utf-8", errors="replace").strip())
+        body = "\n".join(chunks)
+        if not body:
+            continue
+
+        if "characters" in sh and sh.get("characters") is not None:
+            norm_cast = {VERSION_SUFFIX.sub("", str(c).strip().lstrip("@")).lower() for c in sh["characters"] if str(c).strip()}
+            missing_seen: set[str] = set()
+            for bline in body.splitlines():
+                for clause in CLAUSE_SPLIT_RE.split(bline):
+                    if not clause.strip():
+                        continue
+                    for ref_name in _extract_clause_character_refs(
+                        clause, asset_kinds=asset_kinds, known_names=known_cast
+                    ):
+                        base_ref = VERSION_SUFFIX.sub("", ref_name).lower()
+                        if base_ref not in norm_cast and base_ref not in missing_seen:
+                            missing_seen.add(base_ref)
+                            warns.append(
+                                f"镜 {sid}: 正文引用角色 `{ref_name}` 但未列入 `characters` 出镜名单"
+                                "（若为画外音请显式标 off-screen / VO，否则视频模型易凭空刷出路人）"
+                            )
+
+        start_cont = ((sh.get("post") or {}).get("continuity") or {}).get("start") or {}
+        held_items = _check_two_handed_without_stow(start_cont, body)
+        if held_items:
+            warns.append(
+                f"镜 {sid}: 起态持物（{', '.join(held_items[:2])}）却包含双手动作且未写收纳/放下过渡，"
+                "易导致道具瞬移或三手穿模"
+            )
+
+    return {"errors": errors, "warnings": warns}
+
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="短剧序列连续性链核对（交付前跑一遍）")
@@ -268,6 +512,7 @@ def main() -> int:
         if not errors and not warns:
             print("  批次镜号、序列头与可检查的交接字段均通过。")
     return 1 if errors else 0
+
 
 if __name__ == "__main__":
     sys.exit(main())

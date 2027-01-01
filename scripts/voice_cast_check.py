@@ -12,7 +12,7 @@
 拦截五大配音串戏/音画失步失效模态：
   1. 跨角色共用音色（ERROR）：不同角色共用同一 voice_id（禁止靠 pitch 变调冒充另一角色）
   2. 同角色声线漂移（ERROR）：同一角色（含 _VO / _OS 旁白与画内对白）跨镜更换 voice_id 或出现非零 pitch 偏移
-  3. 同角色情绪跳切（ERROR，可用 --allow-emotion-variants 降级为 WARN）：同一角色跨镜在多个不兼容 emotion 间跳变导致串戏
+  3. 同角色情绪跳切（CLI 默认 WARN，可用 --lock-emotion 恢复 ERROR）：同一角色跨镜在多个不兼容 emotion 间跳变导致串戏
   4. 语速/压速超限（ERROR/WARN）：speed > 1.12 或 atempo > 1.06 / < 0.90（会挤扁中文介音/破坏音色）
   5. 开口窗超窗与 ASR 闭环缺失（WARN/ERROR）：duration 超出 window_dur / lip_span_dur 容差，或 --require-asr 时存在未过 ASR 条目
 """
@@ -187,7 +187,7 @@ def check_voice_manifest(
     for role, emotions in sorted(role_to_emotions.items()):
         if len(emotions) > 1:
             msg = (
-                f"角色 `{role}` 跨镜跳切多个情绪预设（{sorted(emotions)}），易诱发 AI TTS 声线漂移 —— 建议锁死单一情绪基准"
+                f"角色 `{role}` 跨镜跳切多个情绪预设（{sorted(emotions)}），易诱发 AI TTS 声线漂移 —— 请试听音色是否保持一致"
             )
             if allow_emotion_variants:
                 warnings.append(msg)
@@ -235,6 +235,7 @@ def main() -> int:
     ap.add_argument("--require-asr", action="store_true", help="强制每条干声均含通过的 ASR 核验记录")
     ap.add_argument("--allow-emotion-variants", action="store_true", help="允许同角色多情绪预设（降级为 warning）")
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--lock-emotion", action="store_true", help="按旧版阻断多情绪预设")
     a = ap.parse_args()
 
     try:
@@ -253,7 +254,7 @@ def main() -> int:
     res = check_voice_manifest(
         payload,
         require_asr=a.require_asr,
-        allow_emotion_variants=a.allow_emotion_variants,
+        allow_emotion_variants=a.allow_emotion_variants or not a.lock_emotion,
     )
     if a.json:
         print(json.dumps(res, ensure_ascii=False, indent=2))

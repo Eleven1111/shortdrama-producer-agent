@@ -43,7 +43,13 @@ if str(HERE) not in sys.path:
 import animatic  # noqa: E402
 import audit_evidence  # noqa: E402
 import audit_pack  # noqa: E402
+import continuity_check  # noqa: E402
+import craft_lint  # noqa: E402
+import diagnose_prompt  # noqa: E402
 import flow_batch  # noqa: E402
+import h3_check  # noqa: E402
+import model_specs  # noqa: E402
+import omni_check  # noqa: E402
 import preflight  # noqa: E402
 import prep_script_review  # noqa: E402
 
@@ -272,6 +278,15 @@ def generate_keyframe_audit_pack(
         all_tiles.append(pair)
         shot_kf_map[sid] = pair
 
+    flat_frames, unreadable = [], []
+    for sid, (_, path) in shot_kf_map.items():
+        try:
+            from PIL import Image
+            with Image.open(path) as image:
+                if all(hi-lo <= 2 for lo,hi in image.convert("RGB").getextrema()):
+                    flat_frames.append(sid)
+        except (OSError, ImportError):
+            unreadable.append(sid)
     sheets = build_contact_sheets(all_tiles, out_dir, prefix="kf_all_overview", tile_w=tile_w, cols=cols, max_tiles_per_sheet=16)
 
     # Asset reference sheet (supports nested or flat manifest.assets)
@@ -373,6 +388,7 @@ def generate_keyframe_audit_pack(
         "total_shots": len(shots),
         "found_keyframes": len(all_tiles),
         "missing_keyframes": missing_kfs,
+        "flat_keyframes": flat_frames, "unchecked_keyframes": unreadable,
         "overview_sheets": sheets,
         "entity_sheets": entity_sheets,
         "calendar_errors": cal_errors,
@@ -622,6 +638,7 @@ def check_verdict_self(
     *,
     video_path: pathlib.Path | None = None,
     manifest_path: pathlib.Path | None = None,
+    review_key=None, signature=None, require_signed_review=False,
 ) -> dict:
     """Fast deterministic schema & MM:SS self-check before a blind auditor hands back verdict."""
     if not verdict_path.is_file():
@@ -642,12 +659,17 @@ def check_verdict_self(
                 if not isinstance(v, str) or not re.search(r"(?<!\d)(\d+):([0-5]\d)(?!\d)", v):
                     errors.append(f"evidence.{k} 缺少 MM:SS 时间戳")
 
+    metrics = {"content_review": "pending_human_confirmation"}
+    if video_path and not video_path.is_file():
+        errors.append("交付成片不存在")
     if video_path and video_path.is_file():
-        deliver = preflight.check_deliver_stage(video_path, verdict_path, manifest=manifest)
+        deliver = preflight.check_deliver_stage(video_path, verdict_path, manifest=manifest, review_key=review_key,
+                                                 signature=signature, require_signed_review=require_signed_review)
+        metrics.update(deliver["metrics"])
         for e in deliver["errors"]:
             if e not in errors:
                 errors.append(e)
-    return {"ok": not errors, "errors": errors, "verdict": verdict.get("verdict")}
+    return {"ok": not errors, "errors": errors, "verdict": verdict.get("verdict"), "metrics": metrics}
 
 
 def _cache_index_path(cache_dir: pathlib.Path) -> pathlib.Path:
@@ -669,16 +691,34 @@ def _write_cache(cache_dir: pathlib.Path, data: dict) -> None:
     tmp.replace(p)
 
 
-def cache_key_for_item(kind: str, spec: dict, base_dir: pathlib.Path | None = None) -> str:
-    """Compute SHA-256 content-hash key for keyframe / tts / clip / artifact."""
-    norm: dict = {"kind": kind, "spec": {}}
-    for k, v in sorted(spec.items()):
-        if isinstance(v, str) and base_dir and k.endswith(("_file", "_path", "start_frame", "ref")):
-            p = _resolve_path(v, base_dir)
+def _normalize_cache_value(val, base_dir: pathlib.Path | None, key_hint: str = "", assets: dict | None = None):
+    """Recursively replace local file paths (including refs[], dicts, asset IDs, end_frame) with content SHA-256."""
+    is_path_key = key_hint.endswith(("_file", "_path", "start_frame", "end_frame", "ref", "refs", "path", "file"))
+    asset_map = assets if isinstance(assets, dict) else {}
+    if isinstance(val, str):
+        if base_dir and is_path_key:
+            resolved_str = val
+            if val in asset_map and isinstance(asset_map[val], dict) and asset_map[val].get("path"):
+                resolved_str = str(asset_map[val]["path"])
+            p = _resolve_path(resolved_str, base_dir)
             if p and p.is_file():
-                norm["spec"][k] = f"sha256:{_sha256_file(p)}"
-                continue
-        norm["spec"][k] = v
+                return f"sha256:{_sha256_file(p)}"
+        return val
+    if isinstance(val, list):
+        return [_normalize_cache_value(item, base_dir, key_hint, assets) for item in val]
+    if isinstance(val, dict):
+        return {k: _normalize_cache_value(v, base_dir, k, assets) for k, v in sorted(val.items())}
+    return val
+
+
+def cache_key_for_item(kind: str, spec: dict, base_dir: pathlib.Path | None = None, *, assets: dict | None = None) -> str:
+    """Compute SHA-256 content-hash key for keyframe / tts / clip / artifact."""
+    if kind == "keyframe":
+        spec = dict(spec)
+        spec.pop("id", None)
+        if base_dir and spec.get("refs"):
+            spec["refs"] = flow_batch._resolve_ref_entries(spec["refs"], base_dir, assets)
+    norm: dict = {"kind": kind, "spec": _normalize_cache_value(spec, base_dir, assets=assets)}
     return hashlib.sha256(json.dumps(norm, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
 
 
@@ -725,16 +765,26 @@ def cache_plan_manifest(cache_dir: pathlib.Path, manifest_path: pathlib.Path, *,
         "tts": {"hit": 0, "miss": 0, "miss_ids": []},
         "clips": {"hit": 0, "miss": 0, "miss_ids": []},
     }
+    meta = manifest.get("meta") or {}
+    assets = manifest.get("assets") or {}
     for sh in manifest.get("shots") or []:
         sid = str(sh.get("id") or "?")
-        kf_key = cache_key_for_item("keyframe", {"id": sid, "prompt": sh.get("body") or sh.get("prompt") or "", "refs": sh.get("refs") or []}, mdir)
+        kf_prompt = flow_batch._shot_prompt_text(sh, mdir)
+        kf_spec: dict = {"id": sid, "prompt": kf_prompt, "refs": sh.get("refs") or []}
+        for field in ("seed", "aspect_ratio", "camera", "negative", "model", "resolution", "keyframe_prompt"):
+            value = sh.get(field, meta.get(field))
+            if value is not None:
+                kf_spec[field] = value
+        if sh.get("end_frame"):
+            kf_spec["end_frame"] = sh.get("end_frame")
+        kf_key = cache_key_for_item("keyframe", kf_spec, mdir, assets=assets)
         if kf_key in entries and pathlib.Path(entries[kf_key].get("output_path", "")).is_file():
             summary["keyframes"]["hit"] += 1
         else:
             summary["keyframes"]["miss"] += 1
             summary["keyframes"]["miss_ids"].append(sid)
 
-        ck = flow_batch.shot_cache_key(sh, mdir, resolution=resolution)
+        ck = flow_batch.shot_cache_key(sh, mdir, resolution=resolution, meta=meta, assets=assets)
         if ck in entries and pathlib.Path(entries[ck].get("output_path", "")).is_file():
             summary["clips"]["hit"] += 1
         else:
@@ -745,16 +795,20 @@ def cache_plan_manifest(cache_dir: pathlib.Path, manifest_path: pathlib.Path, *,
             if not isinstance(dlg, dict):
                 continue
             did = str(dlg.get("id") or f"{sid}_d{idx}")
-            tk = cache_key_for_item(
-                "tts",
-                {
-                    "text": dlg.get("text") or "",
-                    "voice_id": dlg.get("voice_id") or dlg.get("voice") or "",
-                    "emotion": dlg.get("emotion") or "",
-                    "speed": dlg.get("speed", 1.0),
-                    "pitch": dlg.get("pitch", 0),
-                },
-            )
+            tts_spec: dict = {
+                "text": dlg.get("text") or "",
+                "voice_id": dlg.get("voice_id") or dlg.get("voice") or "",
+                "emotion": dlg.get("emotion") or "",
+                "speed": dlg.get("speed", 1.0),
+                "pitch": dlg.get("pitch", 0),
+            }
+            tts_provider = dlg.get("provider") or meta.get("tts_provider") or ""
+            tts_model = dlg.get("model") or meta.get("tts_model") or ""
+            if tts_provider:
+                tts_spec["provider"] = tts_provider
+            if tts_model:
+                tts_spec["model"] = tts_model
+            tk = cache_key_for_item("tts", tts_spec)
             if tk in entries and pathlib.Path(entries[tk].get("output_path", "")).is_file():
                 summary["tts"]["hit"] += 1
             else:
@@ -778,6 +832,8 @@ def run_stage(
     skip_file_check: bool = False,
     render_animatic: bool = False,
     scene_shards: int = 0,
+    shadow_media=False, review_key=None, signature=None, require_signed_review=False,
+    reject_flat_keyframes=False,
     strict: bool = False,
     probe_colab: bool = False,
 ) -> dict:
@@ -824,6 +880,143 @@ def run_stage(
         for f in sf["warnings"]:
             warnings.append(f"[FLOW_SAFETY] {f['shot_id']} `{f['term']}`: {f['label']}")
 
+        # Aggregate per-shot dialect checkers + craft_lint + whole-film continuity
+        meta = manifest.get("meta") or {}
+        craft_err_n, craft_warn_n = 0, 0
+        dialect_err_n, dialect_warn_n = 0, 0
+        skipped_prompt_shots: list[str] = []
+
+        # Structured dedup keys: (shot_id, normalized_msg) — never substring matching like `sid in existing`
+        seen_err_keys: set[tuple[str, str]] = set()
+        seen_warn_keys: set[tuple[str, str]] = set()
+        for existing in errors:
+            m_sid = re.match(r"^(?:镜\s+|\[[A-Z0-9_:-]+\]\s+)([^\s:：]+)\s*[:：]\s*(.+)$", existing)
+            if m_sid:
+                seen_err_keys.add((m_sid.group(1), m_sid.group(2).strip()))
+        for existing in warnings:
+            m_sid = re.match(r"^(?:镜\s+|\[[A-Z0-9_:-]+\]\s+)([^\s:：]+)\s*[:：]\s*(.+)$", existing)
+            if m_sid:
+                seen_warn_keys.add((m_sid.group(1), m_sid.group(2).strip()))
+
+        def _add_err(sid: str, tag: str, body: str) -> bool:
+            key = (sid, body.strip())
+            if key in seen_err_keys:
+                return False
+            seen_err_keys.add(key)
+            errors.append(f"[{tag}] {sid}: {body}")
+            return True
+
+        def _add_warn(sid: str, tag: str, body: str) -> bool:
+            key = (sid, body.strip())
+            if key in seen_warn_keys:
+                return False
+            seen_warn_keys.add(key)
+            warnings.append(f"[{tag}] {sid}: {body}")
+            return True
+
+        for idx, sh in enumerate(manifest.get("shots") or [], 1):
+            sid = str(sh.get("id") or f"shot_{idx:02d}")
+            declared_pfile = sh.get("prompt_file")
+            if declared_pfile and not skip_file_check:
+                p_resolved = _resolve_path(str(declared_pfile), manifest_path.parent)
+                if not p_resolved or not p_resolved.is_file():
+                    _add_err(sid, "PROMPT", f"声明的 prompt_file 缺失: `{declared_pfile}`")
+                    continue
+                if not p_resolved.read_text(encoding="utf-8", errors="replace").strip() and not (sh.get("body") or sh.get("prompt")):
+                    _add_err(sid, "PROMPT", f"声明的 prompt_file 内容为空: `{declared_pfile}`")
+                    continue
+
+            ptxt = flow_batch._shot_prompt_text(sh, manifest_path.parent)
+            if not ptxt:
+                skipped_prompt_shots.append(sid)
+                continue
+
+            cfg = model_specs.resolve_effective_shot_config(sh, meta)
+            mkey = cfg["model_key"] or cfg["fallback_spec_key"]
+            prof = mkey if mkey in {"omni", "veo", "h3"} else "generic"
+
+            dur_val, _ = model_specs._parse_finite_positive_duration(cfg["duration"])
+            raw_refs = cfg["refs"]
+            ref_count = len(raw_refs) if isinstance(raw_refs, (list, tuple)) else None
+
+            # 1. Dialect-specific checker (run_craft=False so craft_lint runs once with full manifest context)
+            if mkey == "omni":
+                omni_mode = cfg["mode"] if cfg["mode"] in {"default", "fl2v", "extend"} else "default"
+                o_err, o_warn, _ = omni_check.check_one(ptxt, version="1.2-flash", mode=omni_mode, run_craft=False)
+                for oe in o_err:
+                    if _add_err(sid, "DIALECT:omni", oe):
+                        dialect_err_n += 1
+                for ow in o_warn:
+                    if _add_warn(sid, "DIALECT:omni", ow):
+                        dialect_warn_n += 1
+            elif mkey == "h3":
+                h3_mode = cfg["mode"] if cfg["mode"] in {"auto", "ref2va", "base", "i2va", "fl2va", "l2va"} else "auto"
+                _, h_err, h_warn, _ = h3_check.check_one(ptxt, forced_mode=h3_mode, seconds=dur_val, run_craft=False)
+                for he in h_err:
+                    if _add_err(sid, "DIALECT:h3", he):
+                        dialect_err_n += 1
+                for hw in h_warn:
+                    if _add_warn(sid, "DIALECT:h3", hw):
+                        dialect_warn_n += 1
+            elif mkey == "seedance":
+                d_res = diagnose_prompt.diagnose(ptxt, run_craft=False)
+                for dc in d_res.get("contradictions") or []:
+                    if _add_err(sid, "DIALECT:seedance", dc):
+                        dialect_err_n += 1
+                if (d_res.get("spec") or {}).get("over_char_budget"):
+                    cap = d_res["spec"]["max_chars"]
+                    if _add_err(sid, "DIALECT:seedance", f"全文 {d_res['length']} 字符超过 Seedance 预算上限 {cap} 字符"):
+                        dialect_err_n += 1
+                for dw in d_res.get("warnings") or []:
+                    if "超过平台预算上限" in dw and (d_res.get("spec") or {}).get("over_char_budget"):
+                        continue
+                    if _add_warn(sid, "DIALECT:seedance", dw):
+                        dialect_warn_n += 1
+
+            # 2. Shared craft_lint (single pass with full manifest metadata)
+            c_err, c_warn = craft_lint.lint_craft(
+                ptxt,
+                profile=prof,
+                duration=dur_val,
+                has_start_frame=bool(sh.get("start_frame")),
+                aspect_ratio=cfg["aspect_ratio"],
+                mode=cfg["mode"],
+                resolution=cfg["resolution"],
+                ref_count=ref_count,
+                negative=cfg["negative"],
+                dialogue=sh.get("dialogue"),
+            )
+            for ce in c_err:
+                if _add_err(sid, f"CRAFT:{prof}", ce):
+                    craft_err_n += 1
+            for cw in c_warn:
+                if _add_warn(sid, f"CRAFT:{prof}", cw):
+                    craft_warn_n += 1
+
+        details["craft_lint"] = {
+            "errors": craft_err_n,
+            "warnings": craft_warn_n,
+            "skipped_no_prompt": skipped_prompt_shots,
+        }
+        details["dialect_checks"] = {
+            "errors": dialect_err_n,
+            "warnings": dialect_warn_n,
+        }
+
+        # 3. Whole-film continuity check (cast, two-hand prop transitions, start/end state)
+        if hasattr(continuity_check, "check_manifest"):
+            cont_res = continuity_check.check_manifest(manifest, manifest_path.parent)
+            details["continuity"] = {
+                "errors": len(cont_res["errors"]),
+                "warnings": len(cont_res["warnings"]),
+            }
+            for ce in cont_res["errors"]:
+                if ce not in errors:
+                    errors.append(f"[CONTINUITY] {ce}")
+            for cw in cont_res["warnings"]:
+                if cw not in warnings:
+                    warnings.append(f"[CONTINUITY] {cw}")
+
         if render_animatic and not errors:
             a_out = (out_dir or manifest_path.parent) / "animatic.mp4"
             details["animatic"] = animatic.render_animatic(manifest_path, a_out)
@@ -836,6 +1029,9 @@ def run_stage(
         if pack["missing_keyframes"]:
             errors.append(f"缺失关键帧: {', '.join(pack['missing_keyframes'])}")
         errors.extend(pack["calendar_errors"])
+        for kind in ("flat_keyframes", "unchecked_keyframes"):
+            if pack[kind]:
+                (errors if reject_flat_keyframes else warnings).append(f"{kind}: {pack[kind]}")
         if verdict_path:
             chk = check_keyframe_verdict(manifest_path, verdict_path)
             details["verdict_check"] = chk
@@ -845,7 +1041,7 @@ def run_stage(
         if not video_path or not video_path.is_file():
             return {"stage": stage, "ok": False, "errors": ["stage 8 需提供 --video"], "warnings": [], "recommended_model_tier": "reasoning"}
         ad = out_dir or (video_path.parent / "audit_pack")
-        ap_res = audit_pack.generate_audit_pack(video_path, ad, manifest_path=manifest_path, ledger_path=ledger_path)
+        ap_res = audit_pack.generate_audit_pack(video_path, ad, manifest_path=manifest_path, ledger_path=ledger_path, shadow_media=shadow_media)
         details["audit_pack"] = ap_res
         if scene_shards > 1:
             details["scene_shards"] = shard_audit_pack(ad, manifest_path=manifest_path, ledger_path=ledger_path, max_shards=scene_shards)
@@ -853,7 +1049,8 @@ def run_stage(
     elif stage == "9":
         if not video_path or not verdict_path:
             return {"stage": stage, "ok": False, "errors": ["stage 9 需提供 --video 与 --verdict"], "warnings": [], "recommended_model_tier": "fast"}
-        vc = check_verdict_self(verdict_path, video_path=video_path, manifest_path=manifest_path)
+        vc = check_verdict_self(verdict_path, video_path=video_path, manifest_path=manifest_path,
+                                review_key=review_key, signature=signature, require_signed_review=require_signed_review)
         details["verdict_check"] = vc
         errors.extend(vc["errors"])
     else:
@@ -941,6 +1138,12 @@ def main() -> int:
     pc_st = csub.add_parser("stats")
     pc_st.add_argument("--cache-dir", required=True)
 
+    p_diff = sub.add_parser("diff-plan", help="对比新旧清单生成返修重抽账本（透传 flow_batch diff-plan）")
+    p_diff.add_argument("manifest", help="新版 production_manifest.json 路径")
+    p_diff.add_argument("--prev", required=True, help="旧版 production_manifest.json 路径")
+    p_diff.add_argument("--resolution", default="720p", choices=["360p", "720p", "1080p", "4k"])
+    p_diff.add_argument("--json", action="store_true")
+
     p_run = sub.add_parser("run", help="聚合执行单阶段全部确定性检查")
     p_run.add_argument("--stage", required=True, choices=["0", "2", "4", "4.5", "8", "9"])
     p_run.add_argument("--manifest")
@@ -956,6 +1159,11 @@ def main() -> int:
     p_run.add_argument("--render-animatic", action="store_true")
     p_run.add_argument("--scene-shards", type=int, default=0)
     p_run.add_argument("--probe-colab", action="store_true")
+    p_run.add_argument("--require-signed-review", action="store_true")
+    p_run.add_argument("--review-key", type=pathlib.Path)
+    p_run.add_argument("--signature", type=pathlib.Path)
+    p_run.add_argument("--shadow-media", action="store_true")
+    p_run.add_argument("--reject-flat-keyframes", action="store_true")
     p_run.add_argument("--strict", action="store_true")
     p_run.add_argument("--json", action="store_true")
 
@@ -1038,6 +1246,18 @@ def main() -> int:
         total_bytes = sum(int(e.get("size_bytes") or 0) for e in entries.values() if isinstance(e, dict))
         return _emit({"cache_dir": str(cdir), "entries": len(entries), "total_bytes": total_bytes})
 
+    if args.cmd == "diff-plan":
+        new_p = pathlib.Path(args.manifest).expanduser().resolve()
+        prev_p = pathlib.Path(args.prev).expanduser().resolve()
+        res = flow_batch.diff_batch_plan(
+            json.loads(prev_p.read_text(encoding="utf-8")),
+            json.loads(new_p.read_text(encoding="utf-8")),
+            new_p.parent,
+            prev_dir=prev_p.parent,
+            resolution=args.resolution,
+        )
+        return _emit(res, ok=True)
+
     res = run_stage(
         args.stage,
         manifest_path=pathlib.Path(args.manifest).expanduser().resolve() if args.manifest else None,
@@ -1051,7 +1271,9 @@ def main() -> int:
         skip_network=args.skip_network,
         skip_file_check=args.skip_file_check,
         render_animatic=args.render_animatic,
-        scene_shards=args.scene_shards,
+        scene_shards=args.scene_shards, shadow_media=args.shadow_media,
+        require_signed_review=args.require_signed_review, review_key=args.review_key,
+        signature=args.signature, reject_flat_keyframes=args.reject_flat_keyframes,
         probe_colab=args.probe_colab,
         strict=args.strict,
     )

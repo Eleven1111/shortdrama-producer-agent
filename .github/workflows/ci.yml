@@ -11,6 +11,7 @@ jobs:
   validate:
     name: Structure + manifest + retrieval + regression tests
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
@@ -24,12 +25,17 @@ jobs:
       - name: Install test dependencies
         run: python3 -m pip install --disable-pip-version-check -q pytest pyyaml pillow
 
-      - name: Ensure ffmpeg is available on Linux
-        if: runner.os == 'Linux'
+      - name: Ensure FFmpeg and ffprobe are available
+        shell: bash
         run: |
-          if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; then
-            sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          if ! command -v ffmpeg || ! command -v ffprobe; then
+            case "$RUNNER_OS" in
+              Linux) sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg ;;
+              macOS) brew install ffmpeg ;;
+            esac
           fi
+          ffmpeg -version
+          ffprobe -version
 
       - name: Single-source entrypoints & structure anti-rot gate
         run: python3 scripts/validate_structure.py

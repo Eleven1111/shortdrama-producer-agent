@@ -1,6 +1,6 @@
 # shortdrama-producer-agent
 
-**给 AI 装上一套完整剧组：把一个点子变成电影级 AI 短剧与短片（v5.5.0）**
+**给 AI 装上一套完整剧组：把一个点子变成电影级 AI 短剧与短片（v5.6.0）**
 
 用 AI 生成一条好看的 5 秒视频已经不难，但要把它做成一部**真正能看进去的短片或短剧**，几乎所有人都会踩进同一批坑：
 - **换脸与穿帮**：同一个角色切个镜头就换了人，手里拿的道具下一秒凭空消失；
@@ -9,10 +9,10 @@
 - **声音粗糙**：一首 BGM 从头循环到尾盖过对白，音效慢半拍，手机外放发闷或破音；
 - **盲抽烧额度**：不看节奏直接全片开渲，剪完才发现节奏拖沓或动作崩坏，返工烧光算力。
 
-`shortdrama-producer-agent` 是一套安装在 AI 助手（Claude Code / Codex / Antigravity / WorkBuddy 等）里的**端到端短剧制片工作流 + 本地自动化质检工具箱**。你只需要给它一个想法、一个梗或一段故事，它会像真实剧组一样，按 **Stage 0–9 完整闭环**自动完成剧本打磨、角色定妆、声线锁定、配乐点乐、分镜预演、试拍止损、精剪混音与独立审片，把成品稳稳交到你手里。
+短剧制片与本地质检工具，覆盖从剧本、分镜到合成和交付检查的 Stage 0–9。视频生成依赖外部服务，内容质量由人确认。详见 [逐项复核](docs/v5.6-audit.md)、[5.6 使用说明](docs/upgrade.md) 和 [十题基线](benchmark/README.md)。
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-5.5.0-blue.svg)](manifest.json)
+[![Version](https://img.shields.io/badge/version-5.6.0-blue.svg)](manifest.json)
 [![Corpus](https://img.shields.io/badge/corpus-1%2C076%20clean%20patterns-green.svg)](packs/seedance-retrieval/seedance_corpus.jsonl.gz)
 [![Dependencies](https://img.shields.io/badge/dependencies-python3%20stdlib%20%2B%20ffmpeg%2FPillow-brightgreen.svg)](scripts)
 [![CI](https://github.com/Eleven1111/shortdrama-producer-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/Eleven1111/shortdrama-producer-agent/actions/workflows/ci.yml)
@@ -36,14 +36,14 @@
 | 模式 | 适用场景 | 怎么跑 |
 |---|---|---|
 | **快车道（Fast Lane）** | `≤30 秒`单镜、只需要提示词、或诊断改写单条 Prompt | 跳过繁琐仪式，直接按目标视频模型方言生成提示词并自动过检（防黑边、防风控词、防超字数）。 |
-| **完整制片闭环（Stage 0–9）** | `>30 秒`多镜剧情片、动画短片、连载微短剧 | 从故事立意到成片交付全流程把关；即使你授权“不用请示我，全权推进”，剧本盲读、动态分镜验收、2 镜试拍和成片独立盲审依然会自动派独立子代理执行，不偷工减料。 |
+| **多镜制片（Stage 0–9）** | 多镜剧情片、动画短片、连载微短剧 | 按阶段进行剧本盲读、动态分镜验收、两镜试拍和成片复核。独立性由审核流程和人员安排保障。 |
 
 ---
 
 ### 全链路功能一览（从想法到成片的 10 个阶段）
 
 1. **Stage 0 · 需求定锚**：自动判断你的目标（全片制作 / 只写剧本 / 只出提示词 / 梗图改编 / 诊断返修）、画幅比例（`9:16` 竖屏或 `16:9` 横屏）与默认视频后端，绝不用一堆镜头焦距、采样参数打扰你；可选 `pipeline.py probe` 并行探测网络代理（含 TUN Fake-IP）/可选 Colab 连通性与 Flow 敏感词。
-2. **Stage 1 · 故事立意与类型蓝图**：用“信息差、预期反转、不可逆代价、视听注意力”四个底层开关把点子变成能成立的戏，支持把热梗/段子改编成短剧；`>60s` 剧情片补齐**主控思想 × 反思想前置占优、两善/两害真困境与四阶对抗光谱**（`≤30s` 快车道跳过），并内置悬疑反转、情感动画、港式动作、商业连载微短剧等独立方法论。
+2. **Stage 1 · 故事立意与类型蓝图**：用“信息差、预期反转、不可逆代价、视听注意力”四个底层开关把点子变成能成立的戏，支持把热梗/段子改编成短剧；长篇剧情片可选用**主控思想 × 反思想前置占优、两善/两害真困境与四阶对抗光谱**（`≤30s` 快车道跳过），并内置悬疑反转、情感动画、港式动作、商业连载微短剧等独立方法论。
 3. **Stage 2 · 电影剧本与双盲审读**：
    - 把空洞修辞翻译成镜头拍得出来的具体动作，按「**最小保守行动 → 鸿沟（The Gap）→ 策略升级**」与**解说弹药化**打磨冲突，强制拦截“PPT 碎片场”和“过半篇幅靠旁白硬念”（`script_lint.py`）；
    - 机械拆分出**纯默片动作版**与**纯台词版**（`prep_script_review.py`），交给独立视角双盲审读（含 5 项纯台词耳检与解说弹药化检验），把剧本毛病消灭在零成本阶段；连载剧的 `packs/series/world_state_check.py` 额外拦截 `value_turn` 首尾不变废戏与连续 3 集纯揭示驱动，并对 `value_tier` 停滞/两极乒乓预警。
@@ -52,20 +52,20 @@
    - **一角一音色铁律**：每个说话角色分配唯一 `voice_id`、锁死 `pitch=0` 与稳定情绪基准，先做 1 句试音并用 `voice_cast_check.py` 拦截串戏；
    - **电影级配乐设计**：内置 6 套纯声学第一性原理配乐原型（[配乐与声音设计协议](references/scoring-and-sound-design.md)），不写任何真实作曲家或电影名（避免触发 FlowMusic / Lyria 风控中断），严禁合成正弦波假配乐。
 5. **Stage 4 · 分镜、四轨声景、切点点乐与零 GPU 预演**：
-   - **多模型方言适配与退役模型拦截**：自动适配目标模型语法，提前规避 AI 高危构图（如正面小字手机屏、复杂手指纠缠、背后长距跟跑），按 180° 轴线、J/L-Cut 声画错位与节奏方差做静态校验（`edit_check.py` / `craft_lint.py` / `continuity_check.py`）；
+   - **多模型方言适配与退役模型拦截**：结构化 JSON 分镜按模型生成不同提示词，旧 Markdown 保留手写正文，提前规避 AI 高危构图（如正面小字手机屏、复杂手指纠缠、背后长距跟跑），按 180° 轴线、J/L-Cut 声画错位与节奏方差做静态校验（`edit_check.py` / `craft_lint.py` / `continuity_check.py`）；
    - **跨场状态与精确屏显契约**：跨场回切时自动追踪人物/道具状态、时间线日历与递增/递减读数，固定屏幕上的文字和数字留白到后期精确烧录（`continuity_contract.py`）；
    - **电影点乐表**：`score_spotting.py` 根据剪辑切点自动拟合节奏 BPM、标出无对白的开放气口（≥1.2s），并按感知峰值前移算法排好音效落点；
    - **5 秒本地动态分镜与出片前关键帧盲审（零视频 GPU）**：`pipeline.py run --stage 4` 聚合阶段检查与 `flow_batch.py lint` 敏感词扫词；`animatic.py`（macOS 支持 `--encoder auto` VideoToolbox 加速与 `--workers` 并行片段渲染）在数秒内把首帧图、配音和节奏拼成 `animatic.mp4`，并导出标准 `EDL` 与 `FCPXML` 时间线（`compile_manifest.py`）；全量出片前先用 `pipeline.py keyframe-audit` + `keyframe-verdict-check` 拦截静态服饰/道具/光影/敏感词硬伤。
 6. **Stage 5 · 2 镜金丝雀试拍**：批量渲染前，只抽 2 条最高风险镜头（1 条正面开口对白特写 + 1 条复杂动作/道具交互）做试拍，按 `0.5s` 间隔抽帧验动态、验微表情克制度和口型，确认不翻车再全量开跑。
 7. **Stage 6 · 批量渲染、缓存复用与单镜止损**：渲染前用 `flow_batch.py plan` 生成单波次离线计划并接入 `pipeline.py cache` 内容哈希增量缓存（返工跳过未变更镜）；落盘后用 `flow_batch.py verify` 并行核查分辨率、帧率、时长与首帧 RMSE，配合 `0.5s` 抽帧与 ASR 口吃检测，相邻镜头支持抽真实末帧无缝交接（`frame_handoff.py`）；单镜最多重试 3 次，按五维降维阶梯止损，绝不无限烧卡。
 8. **Stage 7 · 选材精剪与电影级母带合成（`assemble.py`）**：
-   - 先静音看素材挑出有效表演区间定入出点，按严格整数帧时钟（`24fps CFR`）合成，自动清除 AI 开头结尾僵停；
+   - 先静音看素材挑出有效表演区间定入出点，按严格整数帧时钟（`24fps CFR`）合成，按所选范围去掉开头结尾僵停；
    - **多段配乐与心理声学混音**：支持按剧情转折分段编排多条配乐（`cues[]`）与按感知峰值提前落点的点位音效（`sfx_cues[]`）；对白响起时自动前瞻 `0.20s` 平滑压低配乐、句尾 `0.30s` 平滑回弹，在 `2.6 kHz` 人声清晰区温和让位 `-3 dB` 并切去 `32 Hz` 以下破音低频，高潮前留出带 `15ms` 防咔哒斜坡的静音真空；
    - 自动渲染高清中文字幕、极简纯黑呼吸转场卡与片头片尾卡，支持导出独立纯配乐分轨（`--export-score-stem`），并输出带 EBU R128 响度实测的机器账本 `timeline_ledger.json`。
 9. **Stage 8 · 对抗式独立盲审与外科修复（`audit_pack.py` + `dialogue_sync.py`）**：
    - 一键生成审片证据包（独立探针、抽帧与切点对照图多线程并行加速）：含物理探针（CFR/黑边/闪黑/静帧/EBU R128 真峰值/手机单声道折叠相位损耗）、按角色/道具/场景聚类的参考图高清对照矩阵、切点前后精准对照图，以及终版混音中对白波形的毫秒级同步抽查；
    - 独立审片视角**先盲看终片**再对照探针逐项填写带时间码的裁决（详见 [后期精剪与审片协议](references/post-cut-and-qa.md)）；多场次长片支持 `pipeline.py scene-audit` / `scene-merge` 并行分场盲审，交回前用 `pipeline.py verdict-check` 自检时间戳与字段完整性；发现问题先走零算力本地修补，必要时定向补拍 1–3 镜并做差异复审。
-10. **Stage 9 · 交付门禁与资源收口**：`preflight.py --stage deliver` 校验独立审片 `PASS`、零严重缺陷、终片 `SHA256` 一致、所有云端 GPU 与后台定时任务已归零，全部绿灯才允许交片。
+10. **Stage 9 · 交付检查**　核对审核记录、文件哈希及资源收口声明。文件完整性通过后仍需人工确认内容和审核者身份。
 
 ---
 
@@ -88,7 +88,7 @@
 
 #### 1. 环境准备与安装
 
-只需要 **Python 3.10+** 和 **FFmpeg / FFprobe**（渲染字幕与呼吸转场卡时可选安装 `Pillow`）。本仓库 **100% 离线、零 API 密钥、绝不自动扣费**。
+只需要 **Python 3.10+** 和 **FFmpeg / FFprobe**（渲染字幕与呼吸转场卡时可选安装 `Pillow`）。核心工具可离线使用。可选渲染执行器默认演练，实际生成需要外部账号、付费授权和积分上限。
 
 ```bash
 git clone https://github.com/Eleven1111/shortdrama-producer-agent.git
@@ -152,7 +152,7 @@ python3 scripts/preflight.py --stage deliver --manifest dist/demo/production_man
 ```text
 shortdrama-producer-agent/
 ├── SKILL.md & AGENTS.md          # 单源自动生成的 Agent 入口（SKILL.md ≤ 90 行）
-├── manifest.json                 # 包元数据与全量依赖清单（v5.5.0）
+├── manifest.json                 # 包元数据与全量依赖清单（v5.6.0）
 ├── install.sh                    # 跨终端安装脚本（支持 --link / --update）
 ├── scripts/                      # 剧本/连续性/方言/声线/点乐/预演/母带合成/审片与交付脚本
 ├── references/                   # 剧作、导演调度、视听连续性、配乐混音、后期审片与 4 份模型方言卡
@@ -169,7 +169,7 @@ shortdrama-producer-agent/
 
 ### What is `shortdrama-producer-agent`?
 
-**shortdrama-producer-agent (v5.5.0)** is an offline, zero-secret AI film & short-drama production skill and local CLI toolchain. Instead of stopping at a single pretty 5-second clip, it gives your AI agent (Claude Code, Codex, Antigravity, WorkBuddy) a complete studio pipeline to take a raw idea all the way to a finished, cinema-mastered short film—preventing the classic AI video failures: face drift, voice switching across shots, exposition-heavy scripts, BGM drowning dialogue, continuity errors, and wasted GPU rerolls.
+**shortdrama-producer-agent (v5.6.0)** provides local production and QA tools. Rendering requires an external provider. The optional gflow runner defaults to dry-run. Delivery checks verify files and recorded evidence. A human must confirm content quality.
 
 ### How it works
 

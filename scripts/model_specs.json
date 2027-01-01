@@ -1,0 +1,348 @@
+{
+  "checked_on": "2026-12-26",
+  "review_after_days": 90,
+  "models": {
+    "omni": {
+      "label": "Gemini Omni 1.2 Flash",
+      "surface": "flow/gemini-api",
+      "checked_on": "2026-12-26",
+      "source": "references/dialects/gemini-omni.md",
+      "confidence": "verified",
+      "min_dur": 3.0,
+      "max_dur": 15.0,
+      "constrained_max_dur": 10.0,
+      "allowed_durations": null,
+      "supports_extend": true,
+      "aspects": [
+        "16:9",
+        "9:16"
+      ],
+      "aspect_enforcement": "error",
+      "max_image_refs": 6,
+      "negative_mode": "inline_short",
+      "inline_neg_max_items": 5,
+      "prompt_max_chars": null,
+      "dialogue_style": "colon_no_quotes",
+      "dialect_doc": "references/dialects/gemini-omni.md",
+      "aliases": [
+        "flow",
+        "google-flow",
+        "omni",
+        "omni-1.2",
+        "omni-1.2-flash",
+        "gemini-omni",
+        "gemini-omni-1.2-flash"
+      ]
+    },
+    "veo": {
+      "label": "Veo 3.1 GA",
+      "surface": "flow/gemini-api/cloud",
+      "checked_on": "2026-12-26",
+      "source": "https://support.google.com/flow/answer/16352836",
+      "confidence": "verified",
+      "min_dur": 4.0,
+      "max_dur": 8.0,
+      "constrained_max_dur": 8.0,
+      "allowed_durations": [
+        4,
+        6,
+        8
+      ],
+      "strict_8s_modes": [
+        "ingredients",
+        "references",
+        "references-to-video",
+        "extend"
+      ],
+      "strict_8s_resolutions": [
+        "1080p",
+        "4k"
+      ],
+      "supports_extend": true,
+      "aspects": [
+        "16:9",
+        "9:16"
+      ],
+      "aspect_enforcement": "error",
+      "max_image_refs": 3,
+      "negative_mode": "field_nouns",
+      "prompt_max_chars": null,
+      "prompt_soft_tokens": 1024,
+      "dialogue_style": "colon_preferred",
+      "dialect_doc": "references/dialects/other-models.md",
+      "aliases": [
+        "veo",
+        "veo-3.1",
+        "veo3.1",
+        "veo-3.1-ga",
+        "veo-3.1-generate",
+        "veo-3.1-fast",
+        "veo-3.1-lite",
+        "veo-3.1-quality"
+      ]
+    },
+    "h3": {
+      "label": "MiniMax H3",
+      "surface": "self-hosted/comfyui",
+      "checked_on": "2026-12-26",
+      "source": "references/dialects/minimax-h3.md",
+      "confidence": "verified_duration_soft_aspect",
+      "min_dur": 5.0,
+      "max_dur": 15.0,
+      "constrained_max_dur": 15.0,
+      "allowed_durations": null,
+      "supports_extend": false,
+      "aspects": [
+        "16:9",
+        "9:16",
+        "1:1",
+        "4:3",
+        "3:4"
+      ],
+      "aspect_enforcement": "warn",
+      "max_image_refs": null,
+      "negative_mode": "inline_short",
+      "inline_neg_max_items": 5,
+      "prompt_max_chars": null,
+      "dialogue_style": "h3_d_tag",
+      "dialect_doc": "references/dialects/minimax-h3.md",
+      "aliases": [
+        "h3",
+        "minimax-h3",
+        "minimax"
+      ]
+    },
+    "seedance": {
+      "label": "Seedance 2.0 / 2.5",
+      "surface": "dreamina/api",
+      "checked_on": "2026-12-26",
+      "source": "references/dialects/seedance.md",
+      "confidence": "verified",
+      "min_dur": 4.0,
+      "max_dur": 30.0,
+      "constrained_max_dur": 30.0,
+      "allowed_durations": null,
+      "supports_extend": true,
+      "aspects": [
+        "16:9",
+        "9:16",
+        "21:9",
+        "4:3",
+        "3:4",
+        "1:1"
+      ],
+      "aspect_enforcement": "error",
+      "max_image_refs": 9,
+      "negative_mode": "inline_short",
+      "inline_neg_max_items": 5,
+      "prompt_max_chars": 5000,
+      "dialogue_style": "quoted_speaker",
+      "dialect_doc": "references/dialects/seedance.md",
+      "aliases": [
+        "seedance",
+        "seedance-2.0",
+        "seedance-2.5",
+        "dreamina"
+      ]
+    },
+    "kling": {
+      "label": "Kling 3.0 / 4.0",
+      "surface": "kling-web/api",
+      "checked_on": "2026-12-26",
+      "source": "references/dialects/other-models.md",
+      "confidence": "verified",
+      "min_dur": 3.0,
+      "max_dur": 30.0,
+      "constrained_max_dur": 15.0,
+      "allowed_durations": null,
+      "supports_extend": true,
+      "aspects": [
+        "16:9",
+        "9:16",
+        "1:1"
+      ],
+      "aspect_enforcement": "error",
+      "max_image_refs": 15,
+      "negative_mode": "field_nouns",
+      "prompt_max_chars": 2500,
+      "dialogue_style": "speaker_attributed",
+      "dialect_doc": "references/dialects/other-models.md",
+      "aliases": [
+        "kling",
+        "kling-3.0",
+        "kling-4.0",
+        "kling3",
+        "kling4"
+      ]
+    },
+    "wan": {
+      "label": "Wan 3.0 / HappyWan",
+      "surface": "wan-web/api",
+      "checked_on": "2026-12-26",
+      "source": "references/dialects/other-models.md",
+      "confidence": "verified",
+      "min_dur": 2.0,
+      "max_dur": 45.0,
+      "constrained_max_dur": 30.0,
+      "allowed_durations": null,
+      "supports_extend": true,
+      "aspects": [
+        "16:9",
+        "9:16",
+        "1:1",
+        "4:3",
+        "3:4"
+      ],
+      "aspect_enforcement": "error",
+      "max_image_refs": null,
+      "negative_mode": "field_nouns",
+      "prompt_max_chars": null,
+      "dialogue_style": "quoted_speaker",
+      "dialect_doc": "references/dialects/other-models.md",
+      "aliases": [
+        "wan",
+        "wan-3.0",
+        "happywan"
+      ]
+    },
+    "runway": {
+      "label": "Runway Gen-4.5",
+      "surface": "runway-web/api",
+      "checked_on": "2026-12-26",
+      "source": "references/dialects/other-models.md",
+      "confidence": "verified",
+      "min_dur": 2.0,
+      "max_dur": 10.0,
+      "constrained_max_dur": 10.0,
+      "allowed_durations": null,
+      "supports_extend": true,
+      "aspects": [
+        "16:9",
+        "9:16",
+        "21:9",
+        "1:1",
+        "4:3",
+        "3:4"
+      ],
+      "aspect_enforcement": "error",
+      "max_image_refs": 1,
+      "negative_mode": "drop_positive_only",
+      "prompt_max_chars": 1000,
+      "dialogue_style": "none",
+      "dialect_doc": "references/dialects/other-models.md",
+      "aliases": [
+        "runway",
+        "runway-gen-4.5",
+        "gen-4.5",
+        "gen4.5"
+      ]
+    }
+  },
+  "variants": {
+    "veo-3.1-lite": {
+      "family": "veo",
+      "label": "Veo 3.1 Lite (Flow)",
+      "surface": "flow",
+      "supports_extend": false,
+      "strict_8s_modes": [
+        "ingredients",
+        "references",
+        "references-to-video"
+      ]
+    },
+    "veo-3.1-fast": {
+      "family": "veo",
+      "label": "Veo 3.1 Fast",
+      "surface": "flow/gemini-api",
+      "supports_extend": true
+    },
+    "veo-3.1-quality": {
+      "family": "veo",
+      "label": "Veo 3.1 Quality",
+      "surface": "flow",
+      "supports_extend": true
+    },
+    "veo-3.1-ga": {
+      "family": "veo",
+      "label": "Veo 3.1 GA",
+      "surface": "gemini-api/cloud",
+      "supports_extend": true
+    },
+    "veo-3.1-generate": {
+      "family": "veo",
+      "label": "Veo 3.1 Generate",
+      "surface": "cloud",
+      "supports_extend": true
+    },
+    "kling-3.0": {
+      "family": "kling",
+      "label": "Kling 3.0",
+      "max_dur": 15.0,
+      "constrained_max_dur": 15.0
+    },
+    "kling3": {
+      "family": "kling",
+      "label": "Kling 3.0",
+      "max_dur": 15.0,
+      "constrained_max_dur": 15.0
+    },
+    "kling-4.0": {
+      "family": "kling",
+      "label": "Kling 4.0",
+      "max_dur": 30.0,
+      "constrained_max_dur": 15.0
+    },
+    "kling4": {
+      "family": "kling",
+      "label": "Kling 4.0",
+      "max_dur": 30.0,
+      "constrained_max_dur": 15.0
+    },
+    "seedance-2.0": {
+      "family": "seedance",
+      "label": "Seedance 2.0",
+      "max_dur": 15.0,
+      "constrained_max_dur": 15.0
+    },
+    "seedance-2.5": {
+      "family": "seedance",
+      "label": "Seedance 2.5",
+      "max_dur": 30.0,
+      "constrained_max_dur": 30.0
+    },
+    "wan-3.0": {
+      "family": "wan",
+      "label": "Wan 3.0",
+      "max_dur": 30.0,
+      "constrained_max_dur": 30.0
+    },
+    "happywan": {
+      "family": "wan",
+      "label": "HappyWan",
+      "max_dur": 45.0,
+      "constrained_max_dur": 30.0
+    },
+    "seedance-2.6": {
+      "family": "seedance",
+      "label": "Seedance 2.6",
+      "surface": "ark",
+      "max_image_refs": 30,
+      "checked_on": "2027-01-01",
+      "source": "https://docs.volcengine.com/docs/ark/seedance-2-5-and-2-6?lang=zh",
+      "min_dur": 4.0,
+      "max_dur": 30.0,
+      "constrained_max_dur": 30.0
+    },
+    "seedance-2.6-flash": {
+      "family": "seedance",
+      "label": "Seedance 2.6 Flash",
+      "surface": "ark",
+      "max_image_refs": 10,
+      "checked_on": "2027-01-01",
+      "source": "https://docs.volcengine.com/docs/ark/seedance-2-5-and-2-6?lang=zh",
+      "min_dur": 4.0,
+      "max_dur": 30.0,
+      "constrained_max_dur": 30.0
+    }
+  }
+}

@@ -57,8 +57,11 @@ def required_checks(probes):
     keys.extend(f"state_{s['index']}" for s in cut.get("state_checks", []))
     if cut.get("timing_misses") or cut.get("reconsider_full_takes"):
         keys.append("cut_decisions")
+    if probes.get("media_judge"):
+        keys.append("media_judge")
     if probes.get("dialogue_sync"):
         keys.append("dialogue_sync")
+    keys.extend(f"lips_{i}" for i, _ in enumerate(probes.get("realistic_lips", [])))
     return keys
 
 
@@ -94,6 +97,8 @@ def verify_evidence(verdict, directory, sha, manifest):
     ranges = {f"{prefix}_{s['index']}": (s["start_s"], s["start_s"] + s["duration_s"])
               for prefix, field in (("native", "native_audio"), ("state", "state_checks"))
               for s in probes["cut_review"].get(field, []) if "duration_s" in s}
+    ranges.update({f"lips_{i}": (s["start_s"], s["start_s"] + s["duration_s"])
+                   for i, s in enumerate(probes.get("realistic_lips", []))})
     seen = set()
     for key in required_checks(probes):
         note = evidence.get(key)

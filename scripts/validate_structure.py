@@ -22,6 +22,7 @@ sys.path.insert(0, str(SCRIPTS_DIR))
 import continuity_check  # noqa: E402
 import diagnose_prompt  # noqa: E402
 import h3_check  # noqa: E402
+import model_specs  # noqa: E402
 import omni_check  # noqa: E402
 
 REQUIRED_PHRASES = {
@@ -58,89 +59,6 @@ REQUIRED_PHRASES = {
         (r'references/animation-and-emotional-short\.md', '情感成长与动画短片工艺卡'),
         (r'references/post-cut-and-qa\.md', '后期精剪与对抗盲审协议'),
     ],
-    'packs/hk-craft/craft_hk_dramaturgy.md': [
-        (r'scene_meat', '戏肉账本字段'),
-        (r'power_shift', '权力反转字段'),
-        (r'Pacing Flatline', '节奏平直门禁'),
-        (r'Cliffhanger Gate', '集尾高点截断门禁'),
-    ],
-    'packs/hk-craft/craft_hk_kinetic_editing.md': [
-        (r'Action Overlap', '动作重叠剪辑'),
-        (r'Dynamic ASL', '动态节奏变速'),
-        (r'audio_pre_lap', 'J-Cut 声画错位'),
-        (r'sound_bed', '全局声景粘合层'),
-    ],
-    'packs/series/series-microdrama-protocol.md': [
-        (r'BNDT', '逆向叙事依赖树'),
-        (r'world-state\.json', '五维世界状态账本'),
-        (r'静音测试', 'Mute Test 静音视觉检验'),
-        (r'早切 2 秒', 'Button 早切法则'),
-        (r'50 分制', '50 分制放行闸门'),
-        (r'turning_driver', '麦基驱动机制字段'),
-        (r'value_tier', '四阶对抗光谱字段'),
-    ],
-    'references/animation-and-emotional-short.md': [
-        (r'Want / Need', 'Want/Need 内生双引擎'),
-        (r'痛苦测试', '情感熔炉痛苦测试'),
-        (r'单一核心公理', '单一超现实假设法则'),
-        (r'情绪物件三段态', '泪点锚定三段态'),
-        (r'Color Script', '色彩剧本潜台词'),
-    ],
-    'references/narrative-blueprints.md': [
-        (r'四大第一性原理叙事开关', '四大第一性原理叙事开关与类型旋钮路由表'),
-        (r'False Confirmation', '顺向验证陷阱高概念反转四拍'),
-        (r'Story & Subtext Gate', '纯叙事与潜台词前置门禁'),
-        (r'Zero-Context Viewer Test', '零背景盲读测试'),
-        (r'两善相权', '麦基真困境二元门禁'),
-        (r'反思想', '主控思想与反思想前置占优'),
-    ],
-    'references/story-and-dialogue-craft.md': [
-        (r'尺度防火墙', 'Stage 1–2 与 Stage 4 尺度防火墙'),
-        (r'去修辞化强制物理翻译表', '空洞修辞物理翻译字典'),
-        (r'观众认知曲线', '观众认知曲线与结局反转审计'),
-        (r'台词即行动', '台词即行动 IR 落笔法'),
-        (r'IF-THEN 外科手术表', '剧本平庸病 IF-THEN 外科手术表'),
-        (r'prep_script_review\.py', '双盲推敲预检工具契约'),
-        (r'Scene-to-Shot', 'Stage 2 到 Stage 4 多镜桥接律'),
-        (r'主控思想', '麦基主控思想硬审计'),
-        (r'最小保守', '最小保守行动律与鸿沟'),
-        (r'否定之否定', '四阶对抗光谱否定之否定'),
-        (r'解说弹药化', '解说弹药化对白法则'),
-        (r'真困境', '两善/两害真困境检验'),
-    ],
-    'references/cinematography-and-blocking.md': [
-        (r'Unified Dramatic Unit', 'AI 戏剧单元切镜律'),
-        (r'Elide Transit', 'AI 运动物理剪辑省略律'),
-        (r'Stillness Anchor', '克制微表演 90% 静止锚协议'),
-        (r'四轨声音前置协议', 'Stage 4 四轨声景与 1–3s J/L-Cut 前置协议'),
-    ],
-    'references/continuity-av-protocol.md': [
-        (r'Voice Rung 1', '声纹锁 Rung 1'),
-        (r'consistently across ALL panels', '设定图状态编辑铁律'),
-        (r'45\.4%', '正面枚举 keep 实证占比'),
-        (r'未揭示态 Start Frame', '首帧零剧透与风控降级协议'),
-        (r'Asset SSOT', '核心道具/环境母板锁'),
-        (r'一角一音色', '多角色配音一角一音色硬绑定'),
-        (r'五维低成本降维止损矩阵', '五维降维与单镜 3 次硬止损协议'),
-    ],
-    'references/scoring-and-sound-design.md': [
-        (r'additive_ostinato', '催眠叠层压迫原型'),
-        (r'intimate_negative_space', '留白与贴耳原型'),
-        (r'degrading_pulse', '劣化机械脉冲原型'),
-        (r'peak_offset_s', '感知峰值前移对位律'),
-        (r'2\.6 kHz', '对白频段让位 EQ'),
-    ],
-    'references/dialects/gemini-omni.md': [
-        (r'gemini-omni-1\.2-flash', 'Omni 1.2 版本对齐'),
-        (r'3–15s', 'Omni 1.2 单次时长上限'),
-        (r'atempo', '中文口播限幅对位闭环'),
-        (r'戏剧单元多切模式', 'Omni 戏剧单元 2-3 切模式'),
-        (r'no blood / no gore', 'Flow 否定词风控陷阱警示'),
-    ],
-    'references/dialects/minimax-h3.md': [
-        (r'<d>\[Language\]', 'H3 原语言对白标签'),
-        (r'lips remain completely closed', 'H3 旁白闭嘴锁'),
-    ],
 }
 
 PLACEHOLDER_RE = re.compile(r'\b(TODO|TBD|FIXME|XXX)\b')
@@ -162,6 +80,8 @@ def check_entrypoints(errors: list[str]) -> None:
     if proc.returncode != 0:
         errors.append(proc.stdout.strip() or proc.stderr.strip() or '双入口单源校验失败')
     skill_lines = len((ROOT / 'SKILL.md').read_text(encoding='utf-8').splitlines())
+    if len((ROOT / "SKILL.md").read_bytes()) > 8000:
+        errors.append("默认入口超过 8000 UTF-8 字节，请将细节移至按需卡片")
     if skill_lines > 90:
         errors.append(f'SKILL.md 膨胀超标: {skill_lines} 行（上限 90 行）')
 
@@ -238,7 +158,7 @@ def check_manifest_and_version(errors: list[str]) -> None:
         if rel not in decl_packs:
             errors.append(f'孤儿按需包文件（未登记 manifest.dependencies.packs）: {rel}')
 
-    for group in ('scripts', 'references', 'packs'):
+    for group in ('scripts', 'references', 'packs', 'data'):
         for rel in m.get('dependencies', {}).get(group, []):
             if not (ROOT / rel).exists():
                 errors.append(f'manifest 指向不存在文件: {rel}')
@@ -306,9 +226,80 @@ def check_behavior_cases(errors: list[str]) -> None:
     cases = d.get('cases') or []
     if len(cases) < 12:
         errors.append(f'行为规格用例不足 12 条（当前 {len(cases)}）')
+    import flow_batch
+    import script_lint
+    import runs
+    if len(runs.cases()) != 10:
+        errors.append("十题基线缺失")
+    if not any(f["severity"] == "ERROR" for f in flow_batch.scan_safety_words("no gore")):
+        errors.append("否定式高风险词未检出")
+    sample = script_lint.lint_script("小林：你心里明白，那笔钱是谁拿的。")
+    if any("不可拍心理" in e for e in sample["errors"] + sample["warnings"]):
+        errors.append("对白被误识别为心理描写")
     ids = [c.get('id') for c in cases]
     if len(ids) != len(set(ids)):
         errors.append('behavior-cases.json 存在重复 id')
+
+
+def check_model_specs_parity(errors: list[str]) -> None:
+    """Verify scripts/model_specs.py stays aligned per-model with dialect Markdown docs."""
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(model_specs.CHECKED_ON or "")):
+        errors.append(f"model_specs.CHECKED_ON 格式非法（期望 YYYY-MM-DD，当前 `{model_specs.CHECKED_ON}`）")
+
+    # 1. Omni 1.2 Flash
+    omni = model_specs.MODELS["omni"]
+    omni_doc = (ROOT / omni["dialect_doc"]).read_text(encoding="utf-8")
+    expected_omni_span = f"{int(omni['min_dur'])}–{int(omni['max_dur'])}s"
+    if expected_omni_span not in omni_doc:
+        errors.append(f"model_specs.py 与 {omni['dialect_doc']} Omni 时长漂移（期望 {expected_omni_span}）")
+    if f"{int(omni['max_image_refs'])} 张" not in omni_doc:
+        errors.append(f"model_specs.py 与 {omni['dialect_doc']} Omni 参考图上限漂移（期望 {omni['max_image_refs']} 张）")
+
+    # 2. Veo 3.1 GA / Lite
+    veo = model_specs.MODELS["veo"]
+    other_doc = (ROOT / veo["dialect_doc"]).read_text(encoding="utf-8")
+    expected_veo = " / ".join(str(x) for x in veo["allowed_durations"]) + "s"
+    if expected_veo not in other_doc:
+        errors.append(f"model_specs.py 与 {veo['dialect_doc']} Veo 时长漂移（期望 `{expected_veo}`）")
+    veo_refs = int(veo["max_image_refs"])
+    if f"最多 **{veo_refs}** 张" not in other_doc and f"{veo_refs} Ingredients" not in other_doc:
+        errors.append(f"model_specs.py 与 {veo['dialect_doc']} Veo 参考图上限漂移（期望 {veo_refs}）")
+
+    # 3. MiniMax H3
+    h3 = model_specs.MODELS["h3"]
+    h3_doc = (ROOT / h3["dialect_doc"]).read_text(encoding="utf-8")
+    expected_h3 = f"{int(h3['min_dur'])}–{int(h3['max_dur'])}s"
+    expected_h3_ascii = f"{int(h3['min_dur'])}-{int(h3['max_dur'])}s"
+    if expected_h3 not in h3_doc and expected_h3_ascii not in h3_doc:
+        errors.append(f"model_specs.py 与 {h3['dialect_doc']} H3 时长漂移（期望 {expected_h3}）")
+
+    # 4. Seedance 2.0 / 2.5
+    seed = model_specs.MODELS["seedance"]
+    seed_doc = (ROOT / seed["dialect_doc"]).read_text(encoding="utf-8")
+    expected_cap = f"{int(seed['prompt_max_chars']):,}"
+    if expected_cap not in seed_doc:
+        errors.append(f"model_specs.py 与 {seed['dialect_doc']} Seedance 字符上限漂移（期望 `{expected_cap}`）")
+
+    # 5. Kling 3.0 / 4.0
+    kling3 = model_specs.get_model_spec("kling-3.0")
+    kling4 = model_specs.get_model_spec("kling-4.0")
+    if kling3 and f"≤{int(kling3['max_dur'])}s" not in other_doc:
+        errors.append(f"model_specs.py 与 {other_doc and 'other-models.md'} Kling 3.0 时长漂移（期望 ≤{int(kling3['max_dur'])}s）")
+    if kling4 and f"≤{int(kling4['max_dur'])}s" not in other_doc:
+        errors.append(f"model_specs.py 与 other-models.md Kling 4.0 时长漂移（期望 ≤{int(kling4['max_dur'])}s）")
+
+    # 6. Wan 3.0 / HappyWan
+    wan3 = model_specs.get_model_spec("wan-3.0")
+    hwan = model_specs.get_model_spec("happywan")
+    if wan3 and f"{int(wan3['max_dur'])}s" not in other_doc:
+        errors.append(f"model_specs.py 与 other-models.md Wan 3.0 时长漂移（期望 {int(wan3['max_dur'])}s）")
+    if hwan and f"{int(hwan['min_dur'])}–{int(hwan['max_dur'])}s" not in other_doc:
+        errors.append(f"model_specs.py 与 other-models.md HappyWan 时长漂移（期望 {int(hwan['min_dur'])}–{int(hwan['max_dur'])}s）")
+
+    # 7. Runway Gen-4.5
+    rw = model_specs.MODELS["runway"]
+    if f"{int(rw['min_dur'])}–{int(rw['max_dur'])}s" not in other_doc:
+        errors.append(f"model_specs.py 与 other-models.md Runway 时长漂移（期望 {int(rw['min_dur'])}–{int(rw['max_dur'])}s）")
 
 
 def main() -> int:
@@ -316,6 +307,7 @@ def main() -> int:
     check_entrypoints(errors)
     check_required(errors)
     check_manifest_and_version(errors)
+    check_model_specs_parity(errors)
     check_links(errors)
     check_templates_pass_checkers(errors)
     check_hygiene_and_legal(errors)

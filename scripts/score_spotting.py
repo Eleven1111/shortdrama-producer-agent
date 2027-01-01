@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import random
 import pathlib
 import re
 import sys
@@ -183,6 +184,21 @@ def fit_cut_tempo_candidates(
     return picked
 
 
+def random_cut_p(events, best, trials=99):
+    """Compare the same tempo search against uniform cuts of equal count and span."""
+    points = sorted(t for t in events if math.isfinite(t) and t > 0)
+    if len(points) < 5 or points[0] == points[-1]:
+        return 1.0
+    rng = random.Random(71)
+    wins = 0
+    for _ in range(trials):
+        sample = [points[0], points[-1]] + [
+            rng.uniform(points[0], points[-1]) for _ in points[2:]]
+        control = fit_cut_tempo_candidates(sample, top_k=1)[0]
+        wins += control["mean_error_ms"] <= best["mean_error_ms"]
+    return (wins + 1) / (trials + 1)
+
+
 def compute_dialogue_pockets(
     speech_windows: list[tuple[float, float]],
     total_dur_s: float,
@@ -345,6 +361,7 @@ def build_spotting_sheet(
 
     fit_events = impact_beats if len(impact_beats) >= 3 else cuts
     tempo_cands = fit_cut_tempo_candidates(fit_events)
+    p_random = random_cut_p(fit_events, tempo_cands[0]) if tempo_cands else None
     pockets = compute_dialogue_pockets(speech_windows, total_dur_s)
 
     meta = manifest.get("meta") or {}
@@ -366,7 +383,7 @@ def build_spotting_sheet(
     tempo_mode = "archetype_default"
     if arch["meter"] == "rubato":
         tempo_mode = "rubato_free"
-    elif tempo_cands and tempo_cands[0]["mean_error_ms"] <= 75.0:
+    elif tempo_cands and p_random <= .05 and tempo_cands[0]["mean_error_ms"] <= 75.0:
         cand_bpm = tempo_cands[0]["bpm"]
         lo, hi = arch["bpm_range"]
         if lo <= cand_bpm <= hi:
@@ -387,6 +404,7 @@ def build_spotting_sheet(
     return {
         "title": manifest.get("title", "Untitled"),
         "duration_s": round(total_dur_s, 4),
+        "random_cut_p": p_random,
         "cut_count": len(cuts),
         "cut_rate_per_s": round(cut_rate, 3),
         "cuts_s": [round(t, 4) for t in cuts],

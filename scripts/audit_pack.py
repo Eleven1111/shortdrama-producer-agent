@@ -371,6 +371,8 @@ def generate_audit_pack(
     extra_cuts: list[float] | None = None,
     delta: float = 0.12,
     workers: int = 0,
+    shadow_media: bool = False,
+    lip_plan: pathlib.Path | None = None,
 ) -> dict:
     if not video_path.is_file():
         raise FileNotFoundError(f"待审视频不存在: {video_path}")
@@ -612,6 +614,19 @@ def generate_audit_pack(
         "matrices": matrices,
         "cut_pairs_count": len(cut_manifest),
     }
+    if lip_plan is not None:
+        import realistic_lips
+        probes["realistic_lips"] = realistic_lips.measure(video_path, lip_plan, media)
+        for row in probes["realistic_lips"]:
+            if row["status"] in ("drift", "inconclusive"):
+                drift = row["status"] == "drift"
+                auto_flags.append({"severity": "CRITICAL" if drift else "WARN",
+                                   "code": "LIP_DRIFT" if drift else "LIP_UNCERTAIN",
+                                   "detail": f"{row['role']} @{row['start_s']}s " +
+                                   (f"{row['drift_ms']} ms" if drift else row['reason'])})
+    if shadow_media:
+        import media_judge
+        probes["media_judge"] = media_judge.measure(video_path, manifest or {}, segs, manifest_dir)
     (out_dir / "physical_probes.json").write_text(json.dumps(probes, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
     verdict_tpl = audit_evidence.verdict_template(probes, out_dir / "physical_probes.json")
@@ -643,7 +658,7 @@ def generate_audit_pack(
 - editing 核对节奏、无新增信息的重复解释、决定发生时是否看见反应。cut_decisions 对照 cut_review.decisions 和 timing_misses，说明为何保留整段或偏离计划，不能机械切短。
 - continuity 核对同一时空回切时的站位、姿态和物件归属。逐条 state_序号 回看对应片段，逐帧查交互和数值变化。expected 是声明，须对照画面、台词和字卡。
 - sound 复听终版混音，逐条 native_序号 单听 cut_review.native_audio 的 file 再听同位置混音，检查残留语音、串音与重复拟音。识别无结果也要听。
-- dialogue_sync 逐条复核配音样本与字幕、可见口型。偏差只度量配音与排程，inconclusive 必须人工复听。picture 检查构图、遮挡和画面缺陷。
+- lips_N 在对应角色窗口核对发音、停顿、微笑、遮挡与跟踪身份，记录 MM:SS 和具体观察。相对漂移为正表示声音滞后。dialogue_sync 逐条复核配音样本与字幕、可见口型。偏差只度量配音与排程，inconclusive 必须人工复听。picture 检查构图、遮挡和画面缺陷。
 - 无法确认时保留 PENDING。CRITICAL 必须修复后重跑。只有独立审片完成才填写 independent_auditor=true。核实 teardown 中 active_gpu_sessions 和 active_autopilot_jobs 的实数。
 
 ## 裁决输出格式（写入 `audit_verdict.json`）
@@ -658,6 +673,8 @@ def generate_audit_pack(
         "auto_flags": auto_flags,
         "matrices": matrices,
         "cut_pairs_count": len(cut_manifest),
+        **({"realistic_lips": [{k: v for k, v in row.items() if k != "track"}
+                                for row in probes["realistic_lips"]]} if lip_plan is not None else {}),
     }
 
 
@@ -669,6 +686,8 @@ def main() -> int:
     ap.add_argument("--ledger", help="可选：timeline_ledger.json 路径（提供机器精确分段与切点）")
     ap.add_argument("--cuts", help="可选：额外逗号分隔切点秒数")
     ap.add_argument("--delta", type=float, default=0.12)
+    ap.add_argument("--realistic-lips", type=pathlib.Path, help="写实角色口型窗口 JSON，使用本地 Vision")
+    ap.add_argument("--shadow-media", action="store_true", help="附加本地观察性视听检测")
     ap.add_argument("--workers", type=int, default=0, help="并行抽帧与探针线程数（0=自动，1=串行）")
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args()
@@ -682,7 +701,7 @@ def main() -> int:
             ledger_path=pathlib.Path(args.ledger).expanduser().resolve() if args.ledger else None,
             extra_cuts=extra_cuts,
             delta=args.delta,
-            workers=args.workers,
+            workers=args.workers, shadow_media=args.shadow_media, lip_plan=args.realistic_lips,
         )
     except Exception as exc:
         print(f"[ERROR] {exc}", file=sys.stderr)

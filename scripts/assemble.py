@@ -25,6 +25,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import warnings as pywarnings
 import wave
 
 if __package__:
@@ -210,7 +211,7 @@ def _find_cjk_font(size: int, light: bool = False):
         ("/System/Library/Fonts/STHeiti Light.ttc" if light else "/System/Library/Fonts/STHeiti Medium.ttc", 0),
         ("/System/Library/Fonts/Hiragino Sans GB.ttc", 0),
         ("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", 0),
-        ("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 0),
+
     ]
     for path, idx in candidates:
         if pathlib.Path(path).exists():
@@ -221,7 +222,11 @@ def _find_cjk_font(size: int, light: bool = False):
                     return ImageFont.truetype(path, size=size)
                 except Exception:
                     pass
-    return ImageFont.load_default()
+    pywarnings.warn("未找到中文字体，字幕或字卡可能出现方框，请安装 Noto Sans CJK", RuntimeWarning)
+    try:
+        return ImageFont.truetype("DejaVuSans.ttf", size=size)
+    except OSError:
+        return ImageFont.load_default()
 
 
 def render_breath_card(
@@ -295,18 +300,36 @@ def render_sub_png(
     base = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     shadow = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     d_sh = ImageDraw.Draw(shadow)
-    f = _find_cjk_font(fsize)
-    bb = d_sh.textbbox((0, 0), sub_text, font=f)
-    tw, th = bb[2] - bb[0], bb[3] - bb[1]
+    # Measure actual glyphs, including mixed CJK/Latin lines and manual breaks.
+    for size in range(fsize, 0, -1):
+        f = _find_cjk_font(size)
+        lines = []
+        for paragraph in sub_text.split("\n"):
+            line = ""
+            for char in paragraph:
+                if line and d_sh.textlength(line + char, font=f) > width * .9:
+                    lines.append(line)
+                    line = ""
+                line += char
+            lines.append(line)
+        caption = "\n".join(lines)
+        bb = d_sh.multiline_textbbox((0, 0), caption, font=f, align="center")
+        tw, th = bb[2] - bb[0], bb[3] - bb[1]
+        if tw <= width * .9 and th <= height * .8:
+            break
+    else:
+        raise ValueError("字幕无法容纳，请拆分对白")
     margin_bottom = int(round(height * (82 / 1080)))
     x, y = (width - tw) / 2, height - margin_bottom - th
     d_sh.rounded_rectangle([x - 24, y - 9, x + tw + 24, y + th + 14], radius=8, fill=(5, 8, 12, 150))
     shadow = shadow.filter(ImageFilter.GaussianBlur(radius=3))
     base = Image.alpha_composite(base, shadow)
     d = ImageDraw.Draw(base)
+    if len(lines) > 1 or size != fsize:
+        x, y = x - bb[0], y - bb[1]
     for dx, dy in [(-2, 0), (2, 0), (0, -2), (0, 2), (2, 2)]:
-        d.text((x + dx, y + dy), sub_text, font=f, fill=(6, 9, 13, 220))
-    d.text((x, y), sub_text, font=f, fill=(244, 247, 250, 255))
+        d.text((x + dx, y + dy), caption, font=f, align="center", fill=(6, 9, 13, 220))
+    d.text((x, y), caption, font=f, align="center", fill=(244, 247, 250, 255))
     out_png.parent.mkdir(parents=True, exist_ok=True)
     base.save(out_png)
 
@@ -592,6 +615,10 @@ def assemble_film(
     crf: int | None = None,
     preset: str | None = None,
     normalize_loudness: bool = True,
+    audio_laps: bool = False,
+    action_overlap: bool = False,
+    use_manifest_lufs: bool = False,
+    target_lufs: float | None = None,
     qa_sheet_path: pathlib.Path | None = None,
     ledger_path: pathlib.Path | None = None,
     work_dir: pathlib.Path | None = None,
@@ -611,6 +638,32 @@ def assemble_film(
         width=width,
         height=height,
     )
+    if action_overlap:
+        for idx, item in enumerate(plan["items"]):
+            if item["kind"] != "shot":
+                continue
+            count = (item["shot"].get("editorial") or {}).get("overlap_frames", 0)
+            if type(count) is not int or count < 0:
+                raise ValueError("overlap_frames 必须为非负整数")
+            if not count:
+                continue
+            shift = count / plan["fps"]
+            if not idx or plan["items"][idx-1]["kind"] != "shot" or shift > item["ss"] + .0005:
+                raise ValueError(f"{item['id']}: overlap_frames 需要相邻前镜和足够的片头余量")
+            item["ss"] = max(0, item["ss"] - shift)
+            if item["dur_ov"] is not None:
+                item["dur_ov"] += shift
+            item["overlap_frames"] = count
+    if use_manifest_lufs and target_lufs is None:
+        target_lufs = (manifest.get("audio_spotting") or {}).get("target_lufs")
+        if type(target_lufs) not in (int, float):
+            raise ValueError("audio_spotting.target_lufs 必须为数字")
+    if target_lufs is not None:
+        if not normalize_loudness or not -70 <= target_lufs <= -5:
+            raise ValueError("--target-lufs 必须在 -70 到 -5 之间且不能与 --no-normalize 并用")
+        plan["target_lufs"] = target_lufs
+    if audio_laps:
+        plan["audio_laps"] = True
     if crf is not None:
         plan["crf"] = crf
     if preset is not None:
@@ -661,6 +714,13 @@ def assemble_film(
 
     w, h, target_fps = plan["width"], plan["height"], plan["fps"]
     encode_crf, encode_preset = plan["crf"], plan["preset"]
+
+    # Bound post-laps at the picture end before extracting the audio.
+    total_frames = sum(
+        round(target_fps * (float(it["card"].get("duration_s", 1)) if it["kind"] == "card"
+                            else it["dur_ov"] or (probed_videos[it["video_path"]]["duration_s"] - it["ss"])))
+        for it in plan["items"]
+    )
 
     # Render cards once
     card_cache: dict[str, tuple[pathlib.Path, int]] = {}
@@ -719,6 +779,8 @@ def assemble_film(
     carry = None
     frame_cursor = 0
     warnings: list[str] = []
+    if target_lufs is None and (manifest.get("audio_spotting") or {}).get("target_lufs") is not None:
+        warnings.append("未启用清单响度目标，请用 --target-lufs 显式指定目标值")
 
     for item in plan["items"]:
         t_cursor = frame_cursor / target_fps
@@ -867,14 +929,35 @@ def assemble_film(
         seg_files.append(seg_out)
 
         sfx_wav = None
+        pre = post_lap = 0.0
+        ed = sh.get("editorial") or {}
+        laps = [ed.get(k) or 0 for k in ("audio_pre_lap_s", "audio_post_lap_s")]
+        if info["has_audio"] and item["keep_native_sfx_gain"] <= 0:
+            warnings.append(f"{sid}: 原声已静音，保留原声需设置 keep_native_sfx_gain > 0")
+        if ed.get("overlap_frames") and not action_overlap:
+            warnings.append(f"{sid}: overlap_frames 仅用于剪辑备注，未执行画面重叠")
+        if any(laps):
+            if not audio_laps:
+                warnings.append(f"{sid}: 未应用 J/L-Cut，请启用 --audio-laps")
+            elif not info["has_audio"] or item["keep_native_sfx_gain"] <= 0:
+                warnings.append(f"{sid}: 无可用原声，无法应用 J/L-Cut")
+            else:
+                before, after = map(float, laps)
+                if not all(math.isfinite(v) and v >= 0 for v in (before, after)):
+                    raise ValueError(f"{sid}: J/L-Cut 时长必须为有限非负数")
+                pre = min(before, ss, t_cursor)
+                post_lap = min(after, max(0, raw_dur - ss - actual_seg_dur),
+                               max(0, (total_frames - frame_cursor - frames) / target_fps))
+                if pre + .001 < before or post_lap + .001 < after:
+                    warnings.append(f"{sid}: J/L-Cut 已按素材和时间线边界缩短")
         if item["keep_native_sfx_gain"] > 0 and info["has_audio"]:
             sfx_wav = wdir / f"sfx_{idx:03d}_{sid}.wav"
             scmd = [ffmpeg_bin, "-y", "-v", "error"]
-            if ss > 0:
-                scmd += ["-ss", f"{ss:.6f}"]
-            scmd += ["-i", str(src_mp4), "-t", f"{actual_seg_dur:.6f}", "-vn", "-ar", "48000", "-ac", "2", str(sfx_wav)]
+            if ss > pre:
+                scmd += ["-ss", f"{ss - pre:.6f}"]
+            scmd += ["-i", str(src_mp4), "-t", f"{actual_seg_dur + pre + post_lap:.6f}", "-vn", "-ar", "48000", "-ac", "2", str(sfx_wav)]
             subprocess.run(scmd, check=True)
-            audio_events.append((t_cursor, sfx_wav, item["keep_native_sfx_gain"], 1.0))
+            audio_events.append((t_cursor - pre, sfx_wav, item["keep_native_sfx_gain"], 1.0))
 
         sw_rel = item.get("silence_window_rel")
         if isinstance(sw_rel, (list, tuple)) and len(sw_rel) == 2:
@@ -891,9 +974,12 @@ def assemble_film(
             "start_frame": frame_cursor,
             "end_frame": frame_cursor + frames,
             "source_in_s": ss,
+            **({"overlap_frames": item["overlap_frames"]} if "overlap_frames" in item else {}),
             "source_duration_s": raw_dur,
             "keep_native_sfx_gain": item["keep_native_sfx_gain"] if sfx_wav else 0,
             "native_audio_file": str(sfx_wav.resolve()) if sfx_wav else None,
+            **({"audio_pre_lap_s": pre, "audio_post_lap_s": post_lap,
+                "native_audio_start_s": t_cursor - pre if sfx_wav else None} if audio_laps else {}),
             "dialogue_windows": dialogue_windows,
             "start_s": round(t_cursor, 4),
             "end_s": round(t_cursor + actual_seg_dur, 4),
@@ -1056,7 +1142,27 @@ def assemble_film(
     )
 
     mix_master = wdir / "mix_master.wav"
-    if normalize_loudness:
+    if target_lufs is not None:
+        norm = f"loudnorm=I={target_lufs}:TP=-1.5:LRA=11"
+        measurement = subprocess.run(
+            [ffmpeg_bin, "-hide_banner", "-nostats", "-i", str(mix_raw), "-af",
+             norm + ":print_format=json", "-f", "null", "-"],
+            capture_output=True, text=True, check=True)
+        match = re.search(r'\{[^{}]*"input_i"[^{}]*\}', measurement.stderr)
+        if not match:
+            raise ValueError("无法测量 EBU R128 响度")
+        stats = json.loads(match.group())
+        keys = {"measured_I": "input_i", "measured_LRA": "input_lra", "measured_TP": "input_tp",
+                "measured_thresh": "input_thresh", "offset": "target_offset"}
+        if all(math.isfinite(float(stats[k])) for k in keys.values()):
+            params = ":".join(f"{option}={stats[k]}" for option, k in keys.items())
+            subprocess.run([ffmpeg_bin, "-y", "-v", "error", "-i", str(mix_raw),
+                            "-af", f"{norm}:{params}:linear=true", "-ar", "48000", "-ac", "2",
+                            str(mix_master)], check=True)
+        else:
+            warnings.append("静音或音频过短，未执行 LUFS 归一化")
+            shutil.copyfile(mix_raw, mix_master)
+    elif normalize_loudness:
         raw_mean, _ = measure_audio_loudness(mix_raw, ffmpeg_bin=ffmpeg_bin)
         gain_adj = max(-8.0, min(8.0, plan["target_mean_db"] - raw_mean)) if raw_mean > -85.0 else 0.0
         subprocess.run(
@@ -1086,6 +1192,9 @@ def assemble_film(
         raise ValueError(f"终版视频帧数 {out_info['frame_count']} 与时间线 {frame_cursor} 不符")
     final_mean, final_peak = measure_audio_loudness(out_path, ffmpeg_bin=ffmpeg_bin)
     ebu = measure_ebu_r128(out_path, ffmpeg_bin=ffmpeg_bin)
+    if target_lufs is not None and ebu["lufs"] is not None:
+        if abs(ebu["lufs"] - target_lufs) > 1 or (ebu["true_peak_dbtp"] is not None and ebu["true_peak_dbtp"] > -1.5):
+            warnings.append(f"成片响度或真峰值未达标，请复核 {ebu}")
     sha = _sha256_file(out_path)
 
     cuts = [seg["end_s"] for seg in ledger_segments[:-1]]
@@ -1104,6 +1213,7 @@ def assemble_film(
         "duration_s": round(out_info["duration_s"], 4),
         "audio_mean_db": final_mean,
         "audio_peak_db": final_peak,
+        **({"target_lufs": target_lufs} if target_lufs is not None else {}),
         "audio_lufs": ebu["lufs"],
         "audio_true_peak_dbtp": ebu["true_peak_dbtp"],
         "audio_lra_lu": ebu["lra_lu"],
@@ -1139,6 +1249,7 @@ def assemble_film(
         "output_probe": out_info,
         "audio_mean_db": final_mean,
         "audio_peak_db": final_peak,
+        **({"target_lufs": target_lufs} if target_lufs is not None else {}),
         "audio_lufs": ebu["lufs"],
         "audio_true_peak_dbtp": ebu["true_peak_dbtp"],
         "audio_lra_lu": ebu["lra_lu"],
@@ -1159,6 +1270,10 @@ def main() -> int:
     ap.add_argument("--height", type=int, default=None)
     ap.add_argument("--crf", type=int, default=None)
     ap.add_argument("--preset", default=None)
+    ap.add_argument("--action-overlap", action="store_true", help="按 overlap_frames 回溯下一镜入点，保留出点")
+    ap.add_argument("--use-manifest-lufs", action="store_true", help="读取 audio_spotting.target_lufs")
+    ap.add_argument("--audio-laps", action="store_true", help="按 editorial 的 audio_pre_lap_s/audio_post_lap_s 延展保留的原声")
+    ap.add_argument("--target-lufs", type=float, help="启用 EBU R128 双遍归一化，例如 -16 LUFS，真峰值目标 -1.5 dBTP")
     ap.add_argument("--no-normalize", action="store_true", help="跳过双遍响度收窄")
     ap.add_argument("--qa-sheet", help="可选：导出 4x3 QA 拼图路径")
     ap.add_argument("--ledger", help="可选：自定义 timeline_ledger.json 输出路径")
@@ -1181,6 +1296,9 @@ def main() -> int:
             crf=args.crf,
             preset=args.preset,
             normalize_loudness=not args.no_normalize,
+            target_lufs=args.target_lufs,
+            audio_laps=args.audio_laps, action_overlap=args.action_overlap,
+            use_manifest_lufs=args.use_manifest_lufs,
             qa_sheet_path=pathlib.Path(args.qa_sheet).expanduser().resolve() if args.qa_sheet else None,
             ledger_path=pathlib.Path(args.ledger).expanduser().resolve() if args.ledger else None,
             work_dir=pathlib.Path(args.work_dir).expanduser().resolve() if args.work_dir else None,

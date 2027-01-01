@@ -374,7 +374,13 @@ def lint_script(text: str, *, mode: str = "generic") -> dict:
     warnings: list[str] = []
 
     # 1. AI-ism blacklist
-    neg_hits = [m.group(0) for m in AI_NEG_PARALLEL_RE.finditer(text)]
+    actions = "\n".join(line for scene in extract_scenes(text) for line in scene["actions"])
+    neg_hits = [m.group(0) for m in AI_NEG_PARALLEL_RE.finditer(text)
+                if not m.group(0).startswith("不是")]
+    advice = [m.group(0) for m in AI_NEG_PARALLEL_RE.finditer(actions)
+              if m.group(0).startswith("不是")]
+    if advice:
+        warnings.append(f"动作行可改为正面描述：{advice[0]}")
     if neg_hits:
         uniq = " / ".join(dict.fromkeys(neg_hits[:4]))
         errors.append(
@@ -414,10 +420,10 @@ def lint_script(text: str, *, mode: str = "generic") -> dict:
             )
 
     # 2. Unfilmable internal psychology
-    psych_hits = [m.group(0) for m in UNFILMABLE_PSYCH_RE.finditer(text)]
+    psych_hits = [m.group(0) for m in UNFILMABLE_PSYCH_RE.finditer(actions)]
     if psych_hits:
         uniq = " / ".join(dict.fromkeys(psych_hits[:4]))
-        errors.append(
+        (warnings if all("心里明白" in hit for hit in psych_hits) else errors).append(
             f"动作描写命中不可拍心理活动（`{uniq}`）—— 改为摄影机可见的外显物理动作（如指节发白、停顿、避开视线）"
         )
 
@@ -470,6 +476,8 @@ def lint_script(text: str, *, mode: str = "generic") -> dict:
         for spk, tag, utt, is_vo in sc["dialogue"]
     ]
     dlg_lines = [(spk, utt) for spk, _, utt, _ in entries]
+    if len(dlg_lines) >= 8 and len({u.strip() for _,u in dlg_lines}) <= len(dlg_lines) // 3:
+        warnings.append("重复对白占比较高，请盲读并确认每次重复是否带来新的选择或后果")
     total_cjk_dlg = sum(len(CJK_RE.findall(u)) for _, u in dlg_lines)
     narration_cjk_chars = sum(
         len(CJK_RE.findall(utt))

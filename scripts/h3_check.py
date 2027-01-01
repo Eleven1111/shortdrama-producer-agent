@@ -34,6 +34,7 @@ _SCRIPTS_DIR = str(pathlib.Path(__file__).resolve().parent)
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 import craft_lint  # noqa: E402
+import model_specs  # noqa: E402
 
 SPLIT = re.compile(r"^(?:#\s*shot\b.*|={3,}\s*SHOT\b.*|-{3,})\s*$", re.I | re.M)
 
@@ -213,7 +214,7 @@ def check_shots(text: str, seconds: float | None, err: list[str], warn: list[str
         ok.append(f"镜头标签与切镜时间戳合法（{len(shots)} 镜）")
 
 
-def check_one(text: str, forced_mode: str, seconds: float | None):
+def check_one(text: str, forced_mode: str = "auto", seconds: float | None = None, *, run_craft: bool = True):
     err, warn, ok = [], [], []
     mode = detect_mode(text, forced_mode)
 
@@ -255,14 +256,16 @@ def check_one(text: str, forced_mode: str, seconds: float | None):
         elif mode == "l2va" and not L2VA_HEAD.search(first_line):
             err.append("L2VA 首行缺少官方末帧对齐句（须含 `<Picture 1> ... S.SS-second mark`）")
 
-    # 4. Duration bounds
+    # 4. Duration bounds (single source: model_specs.MODELS["h3"])
+    h3_spec = model_specs.MODELS["h3"]
+    h3_lo, h3_hi = float(h3_spec["min_dur"]), float(h3_spec["max_dur"])
     dm = DURATION_DECL.search(text)
     decl_s = float(dm.group(1)) if dm else None
     eff_s = seconds if seconds is not None else decl_s
-    if decl_s is not None and not (5.0 <= decl_s <= 15.0):
-        err.append(f"显式声明时长 {decl_s:.1f}s 超出 MiniMax H3 原生区间 5–15s")
-    if seconds is not None and not (5.0 <= seconds <= 15.0):
-        err.append(f"指定时长 {seconds:.1f}s 超出 MiniMax H3 原生区间 5–15s")
+    if decl_s is not None and not (h3_lo <= decl_s <= h3_hi):
+        err.append(f"显式声明时长 {decl_s:.1f}s 超出 MiniMax H3 原生区间 {h3_lo:g}–{h3_hi:g}s")
+    if seconds is not None and not (h3_lo <= seconds <= h3_hi):
+        err.append(f"指定时长 {seconds:.1f}s 超出 MiniMax H3 原生区间 {h3_lo:g}–{h3_hi:g}s")
 
     # 5. Dialogue, voiceover, and shots
     check_dialogue(text, eff_s, err, warn, ok)
@@ -287,9 +290,10 @@ def check_one(text: str, forced_mode: str, seconds: float | None):
     else:
         ok.append("纯净画面锁已声明")
 
-    c_err, c_warn = craft_lint.lint_craft(text, profile="generic", duration=eff_s)
-    err.extend(c_err)
-    warn.extend(c_warn)
+    if run_craft:
+        c_err, c_warn = craft_lint.lint_craft(text, profile="h3", duration=eff_s, mode=mode)
+        err.extend(c_err)
+        warn.extend(c_warn)
 
     return mode, err, warn, ok
 

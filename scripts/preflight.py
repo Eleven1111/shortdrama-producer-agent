@@ -27,8 +27,11 @@ if str(HERE) not in sys.path:
 import assemble
 import audit_evidence
 import edit_check  # noqa: E402
+import model_specs  # noqa: E402
+import prompt_compiler
 import prep_script_review  # noqa: E402
 import score_spotting  # noqa: E402
+import rulebook
 import script_lint  # noqa: E402
 import voice_cast_check  # noqa: E402
 
@@ -46,17 +49,8 @@ MONTH_LABEL_RE = re.compile(r"(?:^|[\s·•\-/,(])(十二|十一|十|[一二三�
 REL_MONTH_RE = re.compile(r"(十二|十一|十|[一二三四五六七八九两]|\d+)\s*个月([前后])")
 VERSION_TOKEN_RE = re.compile(r"(?:^|[_/.-])(v\d+)(?:$|[_/.-])", re.I)
 
-# 2026-12 retired / deprecated video models blacklist (v5.2)
-RETIRED_MODEL_RE = re.compile(
-    r"^(?:openai[-_/ ]?)?sora(?:[-_ ]?2(?:[-_ ]?pro)?)?$"
-    r"|^(?:runway[-_/ ]?)?(?:gen[-_ ]?(?:2|3(?:[-_ ]?alpha)?(?:[-_ ]?turbo)?)|act[-_ ]?one)$"
-    r"|^(?:google[-_/ ]?)?veo[-_ ]?(?:2(?:\.0)?(?:[-_ ]?generate[-_ ]?\d+)?|3\.0(?:[-_ ]?generate[-_ ]?\d+)?|3\.1(?:[-_ ]?generate)?[-_ ]?preview)$"
-    r"|^(?:gemini[-_/ ]?)?omni[-_ ]?1\.1(?:[-_ ]?flash)?$"
-    r"|^kling[-_ ]?(?:1\.[056]|2\.[01])(?:[-_ ]?(?:master|pro|std|standard|turbo))?$"
-    r"|^seedance[-_ ]?1\.5(?:[-_ ]?pro)?$"
-    r"|^(?:minimax[-_/ ]?)?hailuo[-_ ]?(?:01|2\.[03])(?:[-_ ]?(?:fast|pro|std|live))?$",
-    re.I,
-)
+# 2026-12 retired / deprecated video models blacklist (single source: model_specs.py)
+RETIRED_MODEL_RE = model_specs.RETIRED_MODEL_RE
 
 
 def _zh_or_int(tok: str) -> int | None:
@@ -274,7 +268,7 @@ def check_prerender_stage(
     # 1. Voice cast lock (when cast or shot dialogue exists)
     voice_items = _flatten_voice_entries(manifest)
     if voice_items:
-        vres = voice_cast_check.check_voice_manifest({"lines": voice_items}, require_asr=False)
+        vres = voice_cast_check.check_voice_manifest({"lines": voice_items}, require_asr=False, allow_emotion_variants=True)
         errors.extend(vres["errors"])
         warnings.extend(vres["warnings"])
 
@@ -304,12 +298,19 @@ def check_prerender_stage(
         sid = sh.get("id") or "?"
         post = sh.get("post") or {}
         override = bool(post.get("version_override"))
-        for ref in sh.get("refs") or []:
-            if assets and ref not in assets:
-                if skip_file_check or not (manifest_dir / ref).exists():
-                    errors.append(f"镜 {sid}: refs `{ref}` 未在 manifest.assets 注册且路径不存在")
-            base_entity = re.sub(r"_v\d+$", "", str(ref), flags=re.I)
-            m_v = re.search(r"_(v\d+)$", str(ref), re.I)
+        raw_refs = sh.get("refs")
+        if raw_refs is not None and not isinstance(raw_refs, (list, tuple)):
+            raw_refs = []
+        for ref in raw_refs or []:
+            ref_str = ref.get("path") or ref.get("id") or "" if isinstance(ref, dict) else str(ref)
+            if not ref_str:
+                continue
+            if not skip_file_check:
+                path = prompt_compiler.resolve_refs([ref], assets)[0]
+                if not (manifest_dir / path).is_file():
+                    errors.append(f"镜 {sid}: refs `{ref_str}` 引用文件不存在")
+            base_entity = re.sub(r"_v\d+$", "", ref_str, flags=re.I)
+            m_v = re.search(r"_(v\d+)$", ref_str, re.I)
             if m_v and not override:
                 asset_versions_seen.setdefault(base_entity, set()).add(m_v.group(1).lower())
         if require_keyframes and not skip_file_check:
@@ -336,30 +337,30 @@ def check_prerender_stage(
     cam_moves: list[str | None] = []
     for sh in shots:
         sid = sh.get("id") or "?"
-        shot_backend = str(sh.get("backend") or backend).lower()
+        retired_flagged = False
         for field_name in ("backend", "model"):
             sval = str(sh.get(field_name) or "").strip()
             if sval and RETIRED_MODEL_RE.match(sval):
                 errors.append(
                     f"镜 {sid}: 已停用/退市模型硬阻断（{field_name}=`{sval}`）—— 禁止路由退役接口"
                 )
-        dur = sh.get("duration")
-        ratio = str(sh.get("aspect_ratio") or meta.get("aspect_ratio") or "9:16")
-        if dur is not None:
-            dval = float(dur)
-            b_mode = str(sh.get("mode") or "").lower()
-            if shot_backend in {"flow", "omni"}:
-                hi = 10.0 if b_mode in {"fl2v", "extend"} else 15.0
-                if dval < 3.0 or dval > hi:
-                    errors.append(f"镜 {sid}: {shot_backend}({b_mode or 'default'}) 时长 {dval}s 越界（允许 3–{int(hi)}s）")
-                if ratio not in {"16:9", "9:16"}:
-                    errors.append(f"镜 {sid}: {shot_backend} 不支持画幅 `{ratio}`（仅 16:9 / 9:16）")
-            elif shot_backend == "h3":
-                if dval < 5.0 or dval > 15.0:
-                    errors.append(f"镜 {sid}: MiniMax H3 时长 {dval}s 越界（允许 5–15s）")
-            elif shot_backend == "seedance":
-                if dval < 4.0 or dval > 30.0:
-                    errors.append(f"镜 {sid}: Seedance 时长 {dval}s 越界（允许 4–30s）")
+                retired_flagged = True
+        cfg = model_specs.resolve_effective_shot_config(sh, meta)
+        if not cfg["is_retired"] or not retired_flagged:
+            s_errs, s_warns = model_specs.validate_effective_shot_config(
+                cfg,
+                check_aspect=(cfg["duration"] is not None or bool(sh.get("aspect_ratio"))),
+            )
+            # Avoid duplicating project-level retired error already emitted above
+            for e in s_errs:
+                if not (cfg["is_retired"] and "已停用/退市模型硬阻断" in e and any("meta." in ex for ex in errors)):
+                    errors.append(f"镜 {sid}: {e}")
+            warnings.extend(f"镜 {sid}: {w}" for w in s_warns)
+        neg_val = cfg["negative"]
+        if neg_val:
+            neg_target = cfg["raw_model"] if cfg["model_key"] else cfg["fallback_spec_key"]
+            for nw in model_specs.lint_negative_polarity(neg_val, neg_target):
+                warnings.append(f"镜 {sid}: {nw}")
 
         ed = sh.get("editorial") or {}
         cam = sh.get("camera") or ed.get("camera_move")
@@ -375,7 +376,7 @@ def check_prerender_stage(
     asl = round(statistics.mean(durations), 2) if durations else None
     dur_std = round(statistics.pstdev(durations), 2) if len(durations) >= 2 else 0.0
     if len(durations) >= 4 and asl is not None and asl >= 10.0 and dur_std < 0.6:
-        errors.append(f"ASL 节奏死水硬阻断: {len(durations)} 镜 ASL={asl}s ≥ 10s 且 σ={dur_std}s < 0.6s")
+        warnings.append(f"ASL 等长长镜，请复核节奏: {len(durations)} 镜 ASL={asl}s ≥ 10s 且 σ={dur_std}s < 0.6s")
 
     # Camera push ratio check
     push_count = sum(1 for m in cam_moves if m == "push")
@@ -383,11 +384,15 @@ def check_prerender_stage(
     if len(shots) >= 4 and push_count >= 2 and push_ratio > 0.25:
         errors.append(f"全片推镜占比过高硬阻断: {push_count}/{len(shots)} = {push_ratio:.0%} > 25%")
 
-    # Optional editorial sequence consistency when shots carry scale/facing/motion metadata
-    pseudo_shots = []
-    for idx, sh in enumerate(shots, 1):
-        ed = sh.get("editorial") or {}
-        if any(ed.get(k) is not None for k in ("scale", "facing", "motion_dir", "trim_in", "trim_out")):
+    # Optional editorial sequence consistency whenever any shot carries scale/facing/motion metadata
+    has_editorial_meta = any(
+        any((sh.get("editorial") or {}).get(k) is not None for k in ("scale", "facing", "motion_dir", "trim_in", "trim_out"))
+        for sh in shots
+    )
+    if has_editorial_meta and shots:
+        pseudo_shots = []
+        for idx, sh in enumerate(shots, 1):
+            ed = sh.get("editorial") or {}
             pseudo_shots.append({
                 "n": idx,
                 "total": len(shots),
@@ -416,8 +421,7 @@ def check_prerender_stage(
                 "trim_out": ed.get("trim_out"),
                 "camera_move": cam_moves[idx - 1],
             })
-    if len(pseudo_shots) == len(shots) and shots:
-        ed_res = edit_check.check_editorial(pseudo_shots)
+        ed_res = edit_check.check_editorial(pseudo_shots, advisory_asl=True)
         for e in ed_res["errors"]:
             if e not in errors:
                 errors.append(e)
@@ -511,11 +515,42 @@ def _sha256_file(path: pathlib.Path) -> str:
     return h.hexdigest()
 
 
+def detect_test_pattern(video: pathlib.Path) -> bool | None:
+    """Compare the first frame and sampled interior frames against standard charts."""
+    if not shutil.which("ffmpeg"):
+        return None
+    def sample(*args, frames=1):
+        return subprocess.run(["ffmpeg", "-nostdin", "-v", "error", *args,
+                               "-vf", ("fps=2," if frames > 1 else "") + "scale=64:36:flags=area", "-frames:v", str(frames),
+                               "-pix_fmt", "rgb24", "-f", "rawvideo", "-"],
+                              timeout=12, capture_output=True, check=True).stdout
+    try:
+        frame = sample("-i", str(video))
+        if len(frame) != 64 * 36 * 3:
+            return None
+        size = len(frame)
+        frames = [frame]
+        interior = sample("-i", str(video), frames=600)
+        frames.extend(interior[i:i+size] for i in range(0, len(interior), size))
+        for pattern in ("smptebars", "smptehdbars", "testsrc", "testsrc2",
+                        "testsrc=s=240x320", "testsrc=s=360x640", "testsrc2=s=360x640"):
+            chart = sample("-f", "lavfi", "-i", pattern)
+            if any(sum(abs(x-y) < 24 for x,y in zip(f[::7], chart[::7])) > .84 * len(chart[::7])
+                   and sum(abs(x-y) < 24 for x,y in zip(f, chart)) > .84 * size for f in frames):
+                return True
+        return False
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
 def check_deliver_stage(
     video_path: pathlib.Path,
     verdict_path: pathlib.Path,
     *,
     manifest: dict | None = None,
+    review_key: pathlib.Path | None = None,
+    signature: pathlib.Path | None = None,
+    require_signed_review: bool = False,
 ) -> dict:
     """Validate Stage 9 final delivery gate (PASS verdict + SHA256 + teardown == 0)."""
     errors: list[str] = []
@@ -528,9 +563,31 @@ def check_deliver_stage(
     if errors:
         return {"stage": "deliver", "errors": errors, "warnings": warnings, "metrics": {}}
 
+    chart = detect_test_pattern(video_path)
+    if chart is None:
+        warnings.append("彩条检测未完成，请人工检查")
+    if chart:
+        errors.append("抽样画面与标准测试彩条匹配，请核对交付文件")
     actual_sha = _sha256_file(video_path)
-    verdict_data = json.loads(verdict_path.read_text(encoding="utf-8"))
+    raw = verdict_path.read_bytes()
+    verdict_data = json.loads(raw)
+    verified = False
+    if review_key or signature:
+        if not (review_key and signature):
+            errors.append("必须同时提供外部审核公钥与裁决签名")
+        else:
+            try:
+                result = subprocess.run(["openssl", "dgst", "-sha256", "-verify", str(review_key),
+                                         "-signature", str(signature)], input=raw,
+                                        capture_output=True, timeout=10)
+                verified = result.returncode == 0
+            except (OSError, subprocess.SubprocessError):
+                verified = False
+            if not verified:
+                errors.append("审核签名验证失败，请核对公钥与原始裁决文件")
 
+    if require_signed_review and not verified:
+        errors.append("签名审核模式缺少有效的独立审核签名")
     if verdict_data.get("independent_auditor") is not True:
         errors.append("audit_verdict.json 缺少 `independent_auditor: true` —— 严禁作者自审放行")
     if str(verdict_data.get("verdict") or "").upper() != "PASS":
@@ -551,7 +608,7 @@ def check_deliver_stage(
             f"成片 SHA256 不一致（审片针对 {expected_sha[:12]}…，实际文件为 {actual_sha[:12]}…）—— 改片后必须触发同子代理差异复审"
         )
 
-    strict = bool((manifest or {}).get("audit_policy") or verdict_data.get("audit_policy")
+    strict = require_signed_review or bool((manifest or {}).get("audit_policy") or verdict_data.get("audit_policy")
                   or verdict_data.get("probes_sha256"))
     probes_path = verdict_path.parent / "physical_probes.json"
     if not strict and probes_path.is_file():
@@ -597,6 +654,9 @@ def check_deliver_stage(
         "errors": errors,
         "warnings": warnings,
         "metrics": {
+            "signature_verified": verified,
+            "content_review": "pending_human_confirmation",
+            "test_pattern": chart,
             "actual_sha256": actual_sha,
             "verdict": verdict_data.get("verdict"),
             "critical_count": crit,
@@ -611,8 +671,14 @@ def main() -> int:
     ap.add_argument("target", nargs="?", help="输入路径（script.md / production_manifest.json / final.mp4）")
     ap.add_argument("--stage", required=True, choices=["script", "pre-render", "deliver"])
     ap.add_argument("--script", help="显式指定 script.md 路径")
-    ap.add_argument("--review", help="script 阶段独立双盲推敲审读报告路径（校验 100% 逐句覆盖 + PASS + 0 阻断）")
+    ap.add_argument("--review", help="script 阶段独立双盲推敲审读报告路径（校验 100%% 逐句覆盖 + PASS + 0 阻断）")
     ap.add_argument("--manifest", help="显式指定 production_manifest.json 路径")
+    ap.add_argument("--require-signed-review", action="store_true")
+    ap.add_argument("--advisory-craft", action="store_true", help="按登记表将经验检查降为警告或建议")
+    ap.add_argument("--mute-rule", action="append", default=[], help="仅用于经验规则对照实验")
+    ap.add_argument("--rule-log", type=pathlib.Path, help="追加规则命中记录，不含剧本正文")
+    ap.add_argument("--review-key", type=pathlib.Path, help="独立审核方的可信公钥 PEM")
+    ap.add_argument("--signature", type=pathlib.Path, help="原始裁决 JSON 的 SHA256 分离签名")
     ap.add_argument("--video", help="deliver 阶段待交付 .mp4 路径")
     ap.add_argument("--verdict", help="deliver 阶段独立审片 audit_verdict.json 路径")
     ap.add_argument("--mode", choices=["generic", "drama", "microdrama"], default="drama")
@@ -673,7 +739,13 @@ def main() -> int:
         ver = pathlib.Path(ver_raw)
         if not ver.is_absolute() and not ver.exists():
             ver = manifest_dir / ver
-        res = check_deliver_stage(vp, ver, manifest=manifest_data)
+        res = check_deliver_stage(vp, ver, manifest=manifest_data, review_key=args.review_key,
+                                  signature=args.signature, require_signed_review=args.require_signed_review)
+
+    try:
+        rulebook.apply(res, advisory=args.advisory_craft, muted=args.mute_rule, log=args.rule_log)
+    except ValueError as exc:
+        ap.error(str(exc))
 
     if args.json:
         print(json.dumps(res, ensure_ascii=False, indent=2))
@@ -683,7 +755,11 @@ def main() -> int:
             print(f"  [ERROR] {e}")
         for w in res["warnings"]:
             print(f"  [WARN]  {w}")
-        if not res["errors"] and not res["warnings"]:
+        for advice in res["advice"]:
+            print(f"  [建议] {advice}")
+        if not res["errors"] and res["stage"] == "deliver":
+            print("  文件完整性通过，内容待人确认。")
+        elif not res["errors"] and not res["warnings"]:
             print("  全部门禁通过。")
 
     if res["errors"] or (args.strict and res["warnings"]):
