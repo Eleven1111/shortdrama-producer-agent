@@ -4,3 +4,6 @@ scripts/.bm25_index.pkl.tmp
 __pycache__/
 .pytest_cache/
 checkpoint.md
+.render/
+runs.jsonl
+runs.jsonl.lock

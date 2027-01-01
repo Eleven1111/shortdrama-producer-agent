@@ -259,7 +259,7 @@ def parse_editorial_shots(text: str) -> list[dict]:
             for k in (
                 "scale", "facing", "motion_dir", "cut_type", "cut", "trim_hint", "trim",
                 "trim_in", "trim_out", "subject", "impact_beat", "overlap_frames",
-                "audio_pre_lap", "audio_post_lap", "speed", "axis_reset", "turnaround",
+                "audio_pre_lap", "audio_post_lap", "speed", "axis_reset", "turnaround", "blocking",
                 "camera", "camera_move",
             ):
                 if k in inline_meta:
@@ -338,7 +338,7 @@ def parse_editorial_shots(text: str) -> list[dict]:
     return shots
 
 
-def check_editorial(shots: list[dict], *, episode_end: bool = False) -> dict:
+def check_editorial(shots: list[dict], *, episode_end: bool = False, advisory_asl: bool = False) -> dict:
     errors: list[str] = []
     warnings: list[str] = []
 
@@ -360,7 +360,8 @@ def check_editorial(shots: list[dict], *, episode_end: bool = False) -> dict:
         # Eyeline check for shot-reverse-shot between two distinct subjects
         pf, cf = prev["facing"], cur["facing"]
         ps, cs = prev["subject"], cur["subject"]
-        if pf in {"L", "R"} and cf in {"L", "R"} and ps and cs and ps != cs and pf == cf:
+        parallel = cur["edit"].get("blocking") in ("side_by_side", "shared_look")
+        if not parallel and pf in {"L", "R"} and cf in {"L", "R"} and ps and cs and ps != cs and pf == cf:
             errors.append(
                 f"镜 {prev['n']} → {cur['n']}: 180° 轴线/视线冲突 — 不同主体 `{ps}` 与 `{cs}` 均朝向 `{cf}`"
                 "（双人对切应一左一右；若刻意越轴请标注 `axis_reset: true`）"
@@ -418,10 +419,13 @@ def check_editorial(shots: list[dict], *, episode_end: bool = False) -> dict:
     dur_std = round(statistics.pstdev(durations), 2) if len(durations) >= 2 else 0.0
     if len(durations) >= 4:
         if asl is not None and asl >= 10.0 and dur_std < 0.6:
-            errors.append(
-                f"ASL 节奏死水硬阻断（{len(durations)} 镜时长={durations}，ASL={asl}s ≥ 10s 且 σ={dur_std}s < 0.6s）"
-                " —— 严禁全程长镜等长平铺，必须拆分短切并建立变速波形"
-            )
+            if advisory_asl:
+                warnings.append(f"ASL 等长长镜，请复核节奏: {len(durations)} 镜 ASL={asl}s ≥ 10s 且 σ={dur_std}s < 0.6s")
+            else:
+                errors.append(
+                    f"ASL 节奏死水硬阻断（{len(durations)} 镜时长={durations}，ASL={asl}s ≥ 10s 且 σ={dur_std}s < 0.6s）"
+                    " —— 严禁全程长镜等长平铺，必须拆分短切并建立变速波形"
+                )
         elif dur_std < 0.6:
             warnings.append(
                 f"ASL 节奏波形平直（{len(durations)} 镜时长={durations}，ASL={asl}s，σ={dur_std}s < 0.6s）"
@@ -548,6 +552,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="短剧分镜序列剪辑文法与戏剧节奏确定性门禁")
     ap.add_argument("file", nargs="?", help="含逐镜序列头的 shots.md 文件（缺省读 stdin）")
     ap.add_argument("--episode-end", action="store_true", help="强制对最后一镜启用集尾高点截断（Cliffhanger Gate）校验")
+    ap.add_argument("--legacy-asl", action="store_true", help="按旧版拦截连续等长长镜")
     ap.add_argument("--strict", action="store_true", help="将 warning 也视为非零退出码")
     ap.add_argument("--json", action="store_true", help="机器可读 JSON 输出")
     args = ap.parse_args()
@@ -561,7 +566,7 @@ def main() -> int:
         return 1
 
     shots = parse_editorial_shots(text)
-    res = check_editorial(shots, episode_end=args.episode_end)
+    res = check_editorial(shots, episode_end=args.episode_end, advisory_asl=not args.legacy_asl)
 
     if args.json:
         print(json.dumps(res, ensure_ascii=False, indent=2))

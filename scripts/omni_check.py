@@ -19,6 +19,7 @@ _SCRIPTS_DIR = str(pathlib.Path(__file__).resolve().parent)
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 import craft_lint  # noqa: E402
+import model_specs  # noqa: E402
 
 SPLIT = re.compile(r"^(?:#\s*shot\b.*|={3,}\s*SHOT\b.*|-{3,})\s*$", re.I | re.M)
 
@@ -27,8 +28,13 @@ NUMERIC_OPTICS = [
     (re.compile(r"\d+(?:\.\d+)?\s?°"), "角度数值（°）"),
     (re.compile(r"\bf/\d(?:\.\d+)?\b", re.I), "光圈数值（f/N）"),
 ]
+_OMNI_SPEC = model_specs.MODELS["omni"]
 VERSION_SPECS = {
-    "1.2-flash": {"ratios": ("16:9", "9:16"), "default_dur": (3, 15), "constrained_dur": (3, 10)},
+    "1.2-flash": {
+        "ratios": _OMNI_SPEC["aspects"],
+        "default_dur": (int(_OMNI_SPEC["min_dur"]), int(_OMNI_SPEC["max_dur"])),
+        "constrained_dur": (int(_OMNI_SPEC["min_dur"]), int(_OMNI_SPEC["constrained_max_dur"])),
+    },
     "1.1": {"ratios": ("16:9", "9:16", "1:1"), "default_dur": (None, 10), "constrained_dur": (None, 10)},
 }
 SINGLE_SCENE = re.compile(r"single continuous shot|no scene cuts|one unbroken scene", re.I)
@@ -68,7 +74,7 @@ def split_prompts(text: str) -> list[str]:
     return [p for p in parts if p]
 
 
-def check_one(text: str, version: str = "1.2-flash", mode: str = "default"):
+def check_one(text: str, version: str = "1.2-flash", mode: str = "default", *, run_craft: bool = True):
     err, warn, ok = [], [], []
     spec = VERSION_SPECS[version]
     ratios = spec["ratios"]
@@ -147,10 +153,17 @@ def check_one(text: str, version: str = "1.2-flash", mode: str = "default"):
     if QUOTED_DIALOGUE.search(text) and not DIALOGUE_COLON.search(text):
         warn.append("对白疑似带引号 —— Omni 用冒号引出：`A woman says: My name is Clara.`")
 
-    eff_dur = max(durations) if durations else None
-    c_err, c_warn = craft_lint.lint_craft(text, profile="omni", duration=eff_dur)
-    err.extend(c_err)
-    warn.extend(c_warn)
+    if run_craft:
+        eff_dur = max(durations) if durations else None
+        c_err, c_warn = craft_lint.lint_craft(
+            text,
+            profile="omni",
+            duration=eff_dur,
+            has_start_frame=(mode in ("fl2v", "extend")),
+            mode=mode,
+        )
+        err.extend(c_err)
+        warn.extend(c_warn)
 
     return err, warn, ok
 

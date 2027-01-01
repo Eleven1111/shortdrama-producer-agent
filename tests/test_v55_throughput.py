@@ -72,7 +72,7 @@ def test_batch_plan_single_wave_and_cache_skip(tmp_path: pathlib.Path) -> None:
         ],
     }
     cache_dir = tmp_path / "cache"
-    k1 = flow_batch.shot_cache_key(manifest["shots"][0], tmp_path, resolution="720p")
+    k1 = flow_batch.shot_cache_key(manifest["shots"][0], tmp_path, resolution="720p", meta=manifest["meta"])
     cached_clip = tmp_path / "shot_01_cached.mp4"
     cached_clip.write_bytes(b"fake-video-1")
     pipeline.cache_put(cache_dir, k1, cached_clip, kind="clips")
@@ -90,7 +90,7 @@ def test_batch_plan_single_wave_and_cache_skip(tmp_path: pathlib.Path) -> None:
 
     # Mutating shot_01 prompt must invalidate cache key (negative control)
     manifest["shots"][0]["prompt"] = "Calm desk, camera tilts up."
-    k1_new = flow_batch.shot_cache_key(manifest["shots"][0], tmp_path, resolution="720p")
+    k1_new = flow_batch.shot_cache_key(manifest["shots"][0], tmp_path, resolution="720p", meta=manifest["meta"])
     assert k1_new != k1
 
 
@@ -240,7 +240,7 @@ def test_probe_offline_and_stage_run_aggregation(tmp_path: pathlib.Path) -> None
     manifest = {
         "meta": {"aspect_ratio": "16:9", "backend": "flow"},
         "shots": [
-            {"id": "shot_01", "duration": 4, "prompt": "他说资金被密钥扫走了"},
+            {"id": "shot_01", "duration": 4, "prompt": "Single continuous shot. 16:9. 他说资金被密钥扫走了"},
         ],
     }
     mp = tmp_path / "manifest.json"

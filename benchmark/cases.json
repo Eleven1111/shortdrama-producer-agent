@@ -1,0 +1,132 @@
+[
+  {
+    "case": "dialogue_2p",
+    "shot": "shot_01",
+    "situation": "双人对话",
+    "difficulty": "口型",
+    "script": "两人隔桌相望。红衣人问「车还等吗？」蓝衣人摇头，答「开走了。」",
+    "duration_s": 6,
+    "ref": "dialogue_2p.png",
+    "refs_sha": [
+      "016b201fa8a8152d201dfb053241e42e140a35e4d6ff5bc77893b4232a58af81"
+    ],
+    "script_sha": "7303b57af3f02ee34ee868b4efbf3a0cbb1c38ab626f414dd87efd66eefb053b"
+  },
+  {
+    "case": "emotion_cu",
+    "shot": "shot_01",
+    "situation": "单人情绪特写",
+    "difficulty": "表演",
+    "script": "短发女子望向镜头外，嘴角扬起，听见关门声后收住笑。",
+    "duration_s": 6,
+    "ref": "emotion_cu.png",
+    "refs_sha": [
+      "8b5aa8c0376df8e92c1ba65dddb3d2f1b1cceaf99184f9da9ddbfe9352dfed4b"
+    ],
+    "script_sha": "33fcfef2ed83d4eae790dfcbbe03bdf852636534a9689f4550def9c32253fc11"
+  },
+  {
+    "case": "handoff",
+    "shot": "shot_01",
+    "situation": "递交道具",
+    "difficulty": "手与道具",
+    "script": "红衣人把黄信封递向蓝衣人，蓝衣人接稳，红衣人才松手。",
+    "duration_s": 6,
+    "ref": "handoff.png",
+    "refs_sha": [
+      "5d1f8f66985f3dbc678d0e2fcc1638c98b2a6b9374dcb0d568b1e6bb3a1189f1"
+    ],
+    "script_sha": "300201f8e8c848e0493459b3713d7c329390146f1a4bc0a957267afac56b5397"
+  },
+  {
+    "case": "hands",
+    "shot": "shot_01",
+    "situation": "手部操作",
+    "difficulty": "手与道具",
+    "script": "俯拍木桌，右手捏住黄信封的封舌，向下折好，再按平折痕。",
+    "duration_s": 6,
+    "ref": "hands.png",
+    "refs_sha": [
+      "e1f0b4b5013dc27d1e6c49b676e26c9ee71ef8b8bf35c4de8f3222df80fa7e6f"
+    ],
+    "script_sha": "3b883d3f4a213109b5583ec7fa1fe6f51537c9c55156b2be6f4b0f98bdedf958"
+  },
+  {
+    "case": "chase",
+    "shot": "shot_01",
+    "situation": "追逐",
+    "difficulty": "动作",
+    "script": "红衣人向右跑，蓝衣人从后追上，距离从两米缩到一步。",
+    "duration_s": 6,
+    "ref": "chase.png",
+    "refs_sha": [
+      "2d23cb9f034235bb415947964efd52c4596cb1e3e7cee5287c7a2c9863ba60f7"
+    ],
+    "script_sha": "0ea5b5caf916aa0f925eb1dd32af7830c6e0c5b10c9693c38f32e16f6084367f"
+  },
+  {
+    "case": "rain_night",
+    "shot": "shot_01",
+    "situation": "雨夜外景",
+    "difficulty": "光影",
+    "script": "雨夜，红衣人撑黄伞经过路灯，积水里倒影跟随移动。",
+    "duration_s": 6,
+    "ref": "rain_night.png",
+    "refs_sha": [
+      "af99c2d80847ba40060d9c57dc319f4b586ef7776a3283b6c77e87a884073890"
+    ],
+    "script_sha": "6a4b7aa3ffe206d52f0d9bf9954cd2008c0fba27ce1bf3fe962bdd39aa950394"
+  },
+  {
+    "case": "crowd",
+    "shot": "shot_01",
+    "situation": "人群",
+    "difficulty": "身份",
+    "script": "站台上五人排队，红衣人回头，其余四人继续面朝列车。",
+    "duration_s": 6,
+    "ref": "crowd.png",
+    "refs_sha": [
+      "103dddd206b8a4370f3bbda553bfb16f3551e66185f0bde657d7c97d66a910b8"
+    ],
+    "script_sha": "cf70e30005bf3c9d5aedb1275da087b9ff25a239031e4426f35c049869538555"
+  },
+  {
+    "case": "animation",
+    "shot": "shot_01",
+    "situation": "动画",
+    "difficulty": "动作",
+    "script": "剪纸风格，橙色纸鸟扇动双翼，从树枝飞向月亮。",
+    "duration_s": 6,
+    "ref": "animation.png",
+    "refs_sha": [
+      "3277de6c9f6743bde412eab70e4db2124ac611a091942ad2b0733338eb6424cd"
+    ],
+    "script_sha": "f780ef5b26bf8d2b60084a9a02911624af16b324aeffc1602eb1c62b5b633f15"
+  },
+  {
+    "case": "costume",
+    "shot": "shot_01",
+    "situation": "跨场换装",
+    "difficulty": "身份",
+    "script": "短发女子穿红外套推开家门，切到车站，同一个人穿蓝风衣回头。",
+    "duration_s": 6,
+    "ref": "costume.png",
+    "refs_sha": [
+      "5e61a714390f56489a4ae230536c9bd35fae1309589a0efcfda4bbb9b912020e"
+    ],
+    "script_sha": "49a69e0afb96374e6ca0db6da22228eee5a724bf2b87d957a30f2fbc54ea22c9"
+  },
+  {
+    "case": "product",
+    "shot": "shot_01",
+    "situation": "产品氛围",
+    "difficulty": "光影",
+    "script": "琥珀色玻璃瓶立在石台上，斜射晨光移过瓶身，瓶盖高光逐渐变亮。",
+    "duration_s": 6,
+    "ref": "product.png",
+    "refs_sha": [
+      "792d97b0c86ff7e229c22b853884ff82c935c595fd9798ecf5629aaaf18091ca"
+    ],
+    "script_sha": "b1fc81e4085eb12f5ab00154d55da8cf05073473b0a73159f58fe3794f39cee0"
+  }
+]

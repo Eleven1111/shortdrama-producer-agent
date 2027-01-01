@@ -1,0 +1,307 @@
+{
+  "dialogue_2p": {
+    "subject": [
+      {
+        "ref": "plate",
+        "action": "Red asks across the table. Blue shakes her head and answers"
+      }
+    ],
+    "camera": {
+      "move": "static"
+    },
+    "framing": "medium shot",
+    "light": "soft directional light",
+    "beats": [
+      [
+        0,
+        3,
+        "Red asks"
+      ],
+      [
+        3,
+        6,
+        "Blue shakes her head and replies"
+      ]
+    ],
+    "sound": [
+      "quiet room"
+    ],
+    "end_state": "Blue shakes her head and replies",
+    "dialogue": [
+      {
+        "who": "Red",
+        "lang": "zh",
+        "text": "车还等吗？"
+      },
+      {
+        "who": "Blue",
+        "lang": "zh",
+        "text": "开走了。"
+      }
+    ]
+  },
+  "emotion_cu": {
+    "subject": [
+      {
+        "ref": "plate",
+        "action": "A short-haired woman looks offscreen"
+      }
+    ],
+    "camera": {
+      "move": "static"
+    },
+    "framing": "medium shot",
+    "light": "soft directional light",
+    "beats": [
+      [
+        0,
+        3,
+        "her smile begins"
+      ],
+      [
+        3,
+        6,
+        "a door closes and her smile vanishes"
+      ]
+    ],
+    "sound": [
+      "door latch"
+    ],
+    "end_state": "a door closes and her smile vanishes"
+  },
+  "handoff": {
+    "subject": [
+      {
+        "ref": "plate",
+        "action": "Red offers a yellow envelope to Blue"
+      }
+    ],
+    "camera": {
+      "move": "static"
+    },
+    "framing": "medium shot",
+    "light": "soft directional light",
+    "beats": [
+      [
+        0,
+        3,
+        "Blue grips the envelope"
+      ],
+      [
+        3,
+        6,
+        "Red releases it only once Blue has a firm grip"
+      ]
+    ],
+    "sound": [
+      "paper"
+    ],
+    "end_state": "Red releases it only once Blue has a firm grip"
+  },
+  "hands": {
+    "subject": [
+      {
+        "ref": "plate",
+        "action": "Overhead view of the right hand folding the yellow envelope flap on a wooden desk"
+      }
+    ],
+    "camera": {
+      "move": "static"
+    },
+    "framing": "medium shot",
+    "light": "soft directional light",
+    "beats": [
+      [
+        0,
+        3,
+        "pinch and fold down"
+      ],
+      [
+        3,
+        6,
+        "press the crease flat"
+      ]
+    ],
+    "sound": [
+      "paper"
+    ],
+    "end_state": "press the crease flat"
+  },
+  "chase": {
+    "subject": [
+      {
+        "ref": "plate",
+        "action": "Red runs right as Blue pursues"
+      }
+    ],
+    "camera": {
+      "move": "static"
+    },
+    "framing": "medium shot",
+    "light": "soft directional light",
+    "beats": [
+      [
+        0,
+        3,
+        "two metres separate them"
+      ],
+      [
+        3,
+        6,
+        "Blue closes to a single step"
+      ]
+    ],
+    "sound": [
+      "running footsteps"
+    ],
+    "end_state": "Blue closes to a single step"
+  },
+  "rain_night": {
+    "subject": [
+      {
+        "ref": "plate",
+        "action": "Red walks under a yellow umbrella in night rain"
+      }
+    ],
+    "camera": {
+      "move": "static"
+    },
+    "framing": "medium shot",
+    "light": "street light",
+    "beats": [
+      [
+        0,
+        3,
+        "pass a streetlight"
+      ],
+      [
+        3,
+        6,
+        "the reflection follows in the puddle"
+      ]
+    ],
+    "sound": [
+      "rain"
+    ],
+    "end_state": "the reflection follows in the puddle"
+  },
+  "crowd": {
+    "subject": [
+      {
+        "ref": "plate",
+        "action": "Five passengers queue on a platform facing the train"
+      }
+    ],
+    "camera": {
+      "move": "static"
+    },
+    "framing": "medium shot",
+    "light": "soft directional light",
+    "beats": [
+      [
+        0,
+        3,
+        "Red turns back"
+      ],
+      [
+        3,
+        6,
+        "the other four keep facing the train"
+      ]
+    ],
+    "sound": [
+      "station ambience"
+    ],
+    "end_state": "the other four keep facing the train"
+  },
+  "animation": {
+    "subject": [
+      {
+        "ref": "plate",
+        "action": "A paper-cut orange bird flies to the moon"
+      }
+    ],
+    "camera": {
+      "move": "static"
+    },
+    "framing": "medium shot",
+    "light": "soft directional light",
+    "beats": [
+      [
+        0,
+        3,
+        "both wings flap"
+      ],
+      [
+        3,
+        6,
+        "the bird leaves its branch and rises"
+      ]
+    ],
+    "sound": [
+      "paper flutter"
+    ],
+    "end_state": "the bird leaves its branch and rises"
+  },
+  "costume": {
+    "subject": [
+      {
+        "ref": "plate",
+        "action": "A short-haired woman changes clothes across a match cut"
+      }
+    ],
+    "camera": {
+      "move": "static"
+    },
+    "framing": "medium shot",
+    "light": "soft directional light",
+    "beats": [
+      [
+        0,
+        3,
+        "in a red coat she opens the front door"
+      ],
+      [
+        3,
+        6,
+        "at the station the same woman turns in a blue trench coat"
+      ]
+    ],
+    "sound": [
+      "door and station ambience"
+    ],
+    "end_state": "at the station the same woman turns in a blue trench coat",
+    "override": {
+      "omni": "Duration: 6s. Aspect ratio: 9:16. Single continuous shot of a short-haired woman pushing her front door open in a red coat; the door fills the frame and reveals the same woman at the station turning in a blue trench coat. Station ambience."
+    }
+  },
+  "product": {
+    "subject": [
+      {
+        "ref": "plate",
+        "action": "An amber glass bottle stands on a stone plinth"
+      }
+    ],
+    "camera": {
+      "move": "static"
+    },
+    "framing": "medium shot",
+    "light": "soft directional light",
+    "beats": [
+      [
+        0,
+        3,
+        "morning light crosses the bottle"
+      ],
+      [
+        3,
+        6,
+        "the cap glints brighter"
+      ]
+    ],
+    "sound": [
+      "room tone"
+    ],
+    "end_state": "the cap glints brighter"
+  }
+}

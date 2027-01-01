@@ -18,19 +18,19 @@
   python3 scripts/compile_manifest.py <shots.md> --out-dir <dir> --title "买烟" --default-ref refs/hero.png
 """
 from __future__ import annotations
-import argparse, html, json, math, pathlib, re, sys
-from xml.sax.saxutils import escape as xml_escape
+import argparse, hashlib, html, json, math, pathlib, re, sys
 
 if __package__:
-    from . import continuity_check
+    from . import continuity_check, model_specs, prompt_compiler
 else:
-    import continuity_check
+    import continuity_check, model_specs, prompt_compiler
 
 SHOT_HDR = re.compile(r"^#\s*shot\s+(\d+)\s*/\s*(\d+)\s*\|(.*)$", re.IGNORECASE)
 META_LINE = re.compile(
-    r"^#\s*(?:(?:start|end)\s+(?:state|continuity)|edit|drama|entity\s+glossary)\s*[:：]",
+    r"^#\s*(?:(?:start|end)\s+(?:state|continuity)|edit|drama|cast|entity\s+glossary)\s*[:：]",
     re.IGNORECASE,
 )
+CAST_LINE = re.compile(r"^#\s*cast\s*[:：]\s*(.*)$", re.IGNORECASE)
 EDIT_LINE = re.compile(r"^#\s*edit\s*[:：]\s*(.*)$", re.IGNORECASE)
 DRAMA_LINE = re.compile(r"^#\s*drama\s*[:：]\s*(.*)$", re.IGNORECASE)
 SOUND_BED_LINE = re.compile(r"^#\s*sound_bed\s*[:：]\s*(.*)$", re.IGNORECASE)
@@ -56,7 +56,11 @@ def _parse_kv_or_json(raw: str) -> dict:
         except ValueError:
             return {}
     out: dict[str, object] = {}
-    for part in re.split(r"[|;,]+", s):
+    # Commas and semicolons can separate reference slots as well as metadata keys.
+    separator = r"[|;,]+"
+    if re.search(r"(?:^|[|;,])\s*refs\s*[:=：]", s, re.I):
+        separator = r"[|]+|[;,]+(?=\s*[A-Za-z0-9_.-]+\s*[:=：])"
+    for part in re.split(separator, s):
         part = part.strip()
         if not part:
             continue
@@ -107,6 +111,31 @@ def parse_project_meta(text: str) -> tuple[dict, dict]:
     return sound_bed, lighting_bible
 
 
+def _parse_cast_items(raw_val: str) -> list[str]:
+    """Parse `# cast: [@Lin, @Chen]` or `# cast: ["Lin", "Chen"]` or `# cast: []` cleanly."""
+    s = raw_val.strip()
+    if not s:
+        return []
+    out: list[str] = []
+    if s.startswith("[") and s.endswith("]"):
+        try:
+            parsed = json.loads(s)
+            if isinstance(parsed, list):
+                for item in parsed:
+                    name = str(item).strip().strip("\"'").lstrip("@").strip()
+                    if name and name not in out:
+                        out.append(name)
+                return out
+        except json.JSONDecodeError:
+            pass
+    raw_cast = s.strip("[]()")
+    for tok in re.split(r"[,，、;；|]+", raw_cast):
+        name = tok.strip().strip("\"'").lstrip("@").strip()
+        if name and name not in out:
+            out.append(name)
+    return out
+
+
 def parse_blocks(text: str) -> list[dict]:
     """按 `# shot N / total | ...` 切镜；若无序列头则将全文作为单镜处理。"""
     lines = text.splitlines()
@@ -130,7 +159,7 @@ def parse_blocks(text: str) -> list[dict]:
                     k: v for k, v in inline_edit.items()
                     if k in {
                         "scale", "facing", "motion_dir", "cut_type", "cut",
-                        "trim_hint", "trim", "trim_in", "trim_out", "subject",
+                        "trim_hint", "trim", "trim_in", "trim_out", "subject", "blocking", "axis_reset", "turnaround",
                         "impact_beat", "overlap_frames", "audio_pre_lap",
                         "audio_post_lap", "speed", "camera", "camera_move",
                         "start_frame", "silence_bed", "interstitial_before", "interstitial",
@@ -139,6 +168,8 @@ def parse_blocks(text: str) -> list[dict]:
                     }
                 },
                 "drama": {},
+                "characters": [],
+                "cast_explicit": False,
             }
             blocks.append(cur)
             continue
@@ -152,23 +183,51 @@ def parse_blocks(text: str) -> list[dict]:
             cur["meta_lines"].append(stripped)
             cur["drama"].update(_parse_kv_or_json(dm.group(1)))
             continue
+        if cm := CAST_LINE.match(stripped):
+            cur["meta_lines"].append(stripped)
+            cur["cast_explicit"] = True
+            for name in _parse_cast_items(cm.group(1)):
+                if name not in cur["characters"]:
+                    cur["characters"].append(name)
+            continue
         if META_LINE.match(stripped):
             cur["meta_lines"].append(stripped)
         else:
             cur["body_lines"].append(raw)
 
     if not blocks and text.strip():
+        single_meta: list[str] = []
+        single_edit = {}
+        single_body: list[str] = []
+        single_chars: list[str] = []
+        single_cast_explicit = False
+        for ln in lines:
+            st = ln.strip()
+            if SOUND_BED_LINE.match(st) or LIGHTING_BIBLE_LINE.match(st):
+                continue
+            if em := EDIT_LINE.match(st):
+                single_meta.append(st)
+                single_edit.update(_parse_kv_or_json(em.group(1)))
+            elif cm := CAST_LINE.match(st):
+                single_meta.append(st)
+                single_cast_explicit = True
+                for name in _parse_cast_items(cm.group(1)):
+                    if name not in single_chars:
+                        single_chars.append(name)
+            elif META_LINE.match(st):
+                single_meta.append(st)
+            else:
+                single_body.append(ln)
         blocks = [{
             "n": 1,
             "total": 1,
             "header": "# shot 1 / 1 | single shot",
-            "meta_lines": [],
-            "body_lines": [
-                ln for ln in lines
-                if not SOUND_BED_LINE.match(ln.strip()) and not LIGHTING_BIBLE_LINE.match(ln.strip())
-            ],
-            "edit": {},
+            "meta_lines": single_meta,
+            "body_lines": single_body,
+            "edit": single_edit,
             "drama": {},
+            "characters": single_chars,
+            "cast_explicit": single_cast_explicit,
         }]
 
     parsed: list[dict] = []
@@ -180,7 +239,7 @@ def parse_blocks(text: str) -> list[dict]:
         dur_m = DUR_RE.search(body)
         ratio_m = RATIO_RE.search(body)
         raw_dur = float(dur_m.group(1)) if dur_m else 10.0
-        duration = int(round(raw_dur))
+        duration = math.ceil(raw_dur)
         ratio = ratio_m.group(1) if ratio_m else "9:16"
         anchors = sorted(set(a.strip() for a in ANCHOR_RE.findall(body)))
 
@@ -212,7 +271,7 @@ def parse_blocks(text: str) -> list[dict]:
         if isinstance(raw_refs, list):
             refs = [str(r).strip() for r in raw_refs if str(r).strip()]
         elif isinstance(raw_refs, str):
-            refs = [r.strip() for r in re.split(r"[,;/]+", raw_refs) if r.strip()]
+            refs = [r.strip() for r in re.split(r"[,;]+", raw_refs) if r.strip()]
         else:
             refs = []
 
@@ -236,6 +295,7 @@ def parse_blocks(text: str) -> list[dict]:
             "facing": str(edit.get("facing")).upper() if edit.get("facing") else None,
             "motion_dir": str(edit.get("motion_dir")) if edit.get("motion_dir") else None,
             "subject": str(edit.get("subject")) if edit.get("subject") else None,
+            **{k: edit[k] for k in ("blocking","axis_reset","turnaround") if k in edit},
             "camera_move": cam_move,
             "cut_type": str(edit.get("cut_type") or edit.get("cut") or "hard_cut").lower(),
             "trim_in": round(ti, 3),
@@ -284,9 +344,12 @@ def parse_blocks(text: str) -> list[dict]:
             "duration": duration,
             "raw_duration": raw_dur,
             "aspect_ratio": ratio,
+            "aspect_ratio_explicit": bool(ratio_m),
             "anchors": anchors,
             "start_frame": start_frame,
             "refs": refs,
+            "characters": list(b.get("characters") or []),
+            "cast_explicit": bool(b.get("cast_explicit")),
             "dialogue": [],
             "camera": cam_move,
             "post": post_cfg,
@@ -344,6 +407,7 @@ def build_fcpxml(
     shots: list[dict],
     sound_bed: dict | None = None,
     fps: int = 24,
+    base_dir: pathlib.Path = pathlib.Path("."),
 ) -> str:
     """生成 Final Cut Pro XML v1.10 最小合法时间线（零依赖，可被 ElementTree 校验）。"""
     first_ratio = shots[0]["aspect_ratio"] if shots else "9:16"
@@ -354,10 +418,12 @@ def build_fcpxml(
     for idx, s in enumerate(shots, 1):
         rid = f"r{idx + 1}"
         dur_str = _sec_to_fcpxml_time(s["raw_duration"], fps)
+        uri = (base_dir / "videos" / f"{s['id']}.mp4").resolve().as_uri()
         assets_xml.append(
-            f'    <asset id="{rid}" name="{xml_escape(s["id"])}" '
-            f'src="file://./videos/{xml_escape(s["id"])}.mp4" start="0s" '
-            f'duration="{dur_str}" hasVideo="1" hasAudio="1" format="r1"/>'
+            f'    <asset id="{rid}" name="{html.escape(s["id"])}" '
+            f'start="0s" '
+            f'duration="{dur_str}" hasVideo="1" hasAudio="1" format="r1">'
+            f'<media-rep kind="original-media" src="{uri}"/></asset>'
         )
 
     bed_rid = None
@@ -366,9 +432,10 @@ def build_fcpxml(
         bed_file = str(sound_bed.get("file") or "audio/room_tone.wav")
         bed_name = str(sound_bed.get("name") or "sound_bed")
         assets_xml.append(
-            f'    <asset id="{bed_rid}" name="{xml_escape(bed_name)}" '
-            f'src="file://./{xml_escape(bed_file)}" start="0s" '
-            f'duration="{_sec_to_fcpxml_time(total_eff, fps)}" hasVideo="0" hasAudio="1"/>'
+            f'    <asset id="{bed_rid}" name="{html.escape(bed_name)}" '
+            f'start="0s" '
+            f'duration="{_sec_to_fcpxml_time(total_eff, fps)}" hasVideo="0" hasAudio="1">'
+            f'<media-rep kind="original-media" src="{(base_dir / bed_file).resolve().as_uri()}"/></asset>'
         )
 
     clips_xml = []
@@ -393,21 +460,21 @@ def build_fcpxml(
             note_parts.append(f"speed={ed['speed']}x")
         markers.append(
             f'            <marker start="{start}" duration="1/{fps}s" '
-            f'value="{xml_escape(" | ".join(note_parts))}"/>'
+            f'value="{html.escape(" | ".join(note_parts))}"/>'
         )
         # Attach global sound bed on the first clip lane=-1 so NLEs span it across the whole timeline
         extra_bed = ""
         if idx == 1 and bed_rid:
             bed_name = str(sound_bed.get("name") or "room_tone")
             extra_bed = (
-                f'\n            <asset-clip ref="{bed_rid}" lane="-1" offset="{start}" '
-                f'name="{xml_escape(bed_name)}" duration="{_sec_to_fcpxml_time(total_eff, fps)}"/>'
+                f'            <asset-clip ref="{bed_rid}" lane="-1" offset="{start}" '
+                f'name="{html.escape(bed_name)}" duration="{_sec_to_fcpxml_time(total_eff, fps)}"/>\n'
             )
         clips_xml.append(
-            f'          <asset-clip ref="{rid}" offset="{offset}" name="{xml_escape(s["id"])}" '
+            f'          <asset-clip ref="{rid}" offset="{offset}" name="{html.escape(s["id"])}" '
             f'start="{start}" duration="{dur}">\n'
-            + "\n".join(markers)
             + extra_bed
+            + "\n".join(markers)
             + "\n          </asset-clip>"
         )
         cursor += ed["effective_duration_s"]
@@ -422,8 +489,8 @@ def build_fcpxml(
         + "\n".join(assets_xml)
         + '\n  </resources>\n'
         '  <library>\n'
-        f'    <event name="{xml_escape(title)}">\n'
-        f'      <project name="{xml_escape(title)} Rough Cut">\n'
+        f'    <event name="{html.escape(title)}">\n'
+        f'      <project name="{html.escape(title)} Rough Cut">\n'
         f'        <sequence format="r1" duration="{_sec_to_fcpxml_time(total_eff, fps)}">\n'
         '          <spine>\n'
         + "\n".join(clips_xml)
@@ -526,6 +593,26 @@ function copyAll(btn) {{
 """
 
 
+def compile_structured(project: dict, out_dir: pathlib.Path, **options) -> dict:
+    """Compile a JSON project using the same editorial and asset pipeline as shots.md."""
+    rows = project.get("shots") if isinstance(project, dict) else None
+    if not isinstance(rows, list) or not rows:
+        raise ValueError("Expected a non-empty shots array")
+    blocks, seen = [], set()
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get("subject"), list):
+            raise ValueError("Each shot requires a subject array")
+        sid = str(row.get("id"))
+        if not re.fullmatch(r"shot_[0-9]{2,6}", sid) or sid in seen or f"shot_{int(sid[5:]):02d}" != sid:
+            raise ValueError(f"Expected unique IDs like shot_01, got {sid}")
+        seen.add(sid)
+        duration = row.get("duration", 5)
+        if type(duration) not in (int, float) or not math.isfinite(duration) or not 0 < duration <= model_specs.MODELS["seedance"]["max_dur"]:
+            raise ValueError(f"{sid}: invalid duration")
+        blocks.append(f"# shot {int(sid[5:])} / {len(rows)} | structured\nDuration: {duration}s")
+    return compile_bundle("\n".join(blocks), out_dir, sidecar=project, **options)
+
+
 def compile_bundle(
     src_text: str,
     out_dir: pathlib.Path,
@@ -549,9 +636,27 @@ def compile_bundle(
             ov = shot_overrides.get(sh["id"])
             if not isinstance(ov, dict):
                 continue
-            for k in ("start_frame", "refs", "dialogue", "camera", "video_file", "backend", "model"):
+            for k in (
+                "start_frame", "end_frame", "refs", "dialogue", "camera",
+                "video_file", "backend", "model", "mode", "resolution",
+                "negative", "negative_prompt", "negativePrompt", "characters",
+                "aspect_ratio",
+            ):
                 if k in ov:
                     sh[k] = ov[k]
+                    if k == "aspect_ratio":
+                        sh["aspect_ratio_explicit"] = True
+                    elif k == "characters":
+                        sh["cast_explicit"] = True
+            spec = ov.get("structured", ov if isinstance(ov.get("subject"), list) else None)
+            if spec is not None:
+                if not isinstance(spec, dict):
+                    raise ValueError("structured must be an object")
+                sh["structured"] = spec
+                sh["dialogue"] = spec.get("dialogue", [])
+                if isinstance(spec.get("camera"), dict):
+                    sh["camera"] = spec["camera"].get("move")
+                    sh["editorial"]["camera_move"] = sh["camera"]
             ed, post = sh["editorial"], sh["post"]
             ed_patch, post_patch = ov.get("editorial") or {}, ov.get("post") or {}
             ed.update(ed_patch)
@@ -575,47 +680,104 @@ def compile_bundle(
     h3_shots = []
     omni_jobs = []
     flow_jobs = []
+    seedance_jobs = []
     all_txt_chunks = []
 
+    eff_meta = sc.get("meta") or {
+        "aspect_ratio": shots[0]["aspect_ratio"],
+        "medium": "drama",
+        "backend": "flow",
+    }
+    meta_ratio = str(eff_meta.get("aspect_ratio") or "").strip()
+    if meta_ratio:
+        for s in shots:
+            if not s.get("aspect_ratio_explicit"):
+                s["aspect_ratio"] = meta_ratio
+    h3_spec = model_specs.MODELS["h3"]
+    omni_spec = model_specs.MODELS["omni"]
+
     for s in shots:
+        omni_ratio = s["aspect_ratio"] if s["aspect_ratio"] in omni_spec["aspects"] else "16:9"
+        omni_dur = max(int(omni_spec["min_dur"]), min(int(omni_spec["max_dur"]), s["duration"]))
+        cfg = model_specs.resolve_effective_shot_config(s, eff_meta)
+        if not isinstance(s.get("refs"), list):
+            raise ValueError(f"{s['id']}: refs must be a list")
+        s["refs"] = list(s["refs"])
+        prompts = {}
+        if "structured" in s:
+            prompts = prompt_compiler.render(s["structured"], s, omni_dur, omni_ratio)
+            s["dialogue"] = [dict(line, speaker=line.get("speaker") or line["who"]) for line in s["dialogue"]]
+            seed_model = cfg["raw_model"] if cfg["model_key"] == "seedance" else "seedance-2.6"
+            s["prompt_checks"] = prompt_compiler.check(prompts, s, omni_ratio, seed_model)
+            for dialect, content in prompts.items():
+                (prompts_dir / dialect).mkdir(exist_ok=True)
+                (prompts_dir / dialect / f"{s['id']}.txt").write_text(content + "\n", encoding="utf-8")
+            s["body"] = prompts.get(cfg["model_key"], prompts["omni"])
+            s["char_count"] = len(s["body"])
+            s["anchors"] = sorted(set(ANCHOR_RE.findall(s["body"])))
+        paths = prompt_compiler.resolve_refs(s["refs"], sc.get("assets") or {})
+        ref_fields = {"refs": paths} if paths else {}
+        if prompts:
+            seedance_jobs.append({
+                "id": s["id"], "model": seed_model,
+                "prompt": prompts["seedance"], "duration": max(int(model_specs.MODELS["seedance"]["min_dur"]), s["duration"]),
+                "aspect_ratio": s["aspect_ratio"], "output": f"videos/{s['id']}.mp4", **ref_fields,
+            })
         pfile = prompts_dir / f"{s['id']}.txt"
-        pfile.write_text(s["body"] + "\n", encoding="utf-8")
+        body_text = s["body"] + "\n"
+        pfile.write_text(body_text, encoding="utf-8")
+        s["prompt_sha256"] = hashlib.sha256(body_text.encode("utf-8")).hexdigest()
 
         header_block = "\n".join([s["header"], *s["meta_lines"]])
         all_txt_chunks.append(f"{header_block}\n{s['body']}\n")
 
-        h3_sec = max(5, min(15, s["duration"]))
+        h3_sec = max(int(h3_spec["min_dur"]), min(int(h3_spec["max_dur"]), s["duration"]))
         h3_shots.append({
             "id": s["id"],
-            "image": default_ref,
-            "prompt": f"prompts/{s['id']}.txt",
+            "image": paths[0] if paths else default_ref,
+            **ref_fields,
+            "prompt": f"prompts/h3/{s['id']}.txt" if prompts else f"prompts/{s['id']}.txt",
             "out": f"videos/{s['id']}.mp4",
             "seconds": h3_sec,
         })
 
-        omni_ratio = s["aspect_ratio"] if s["aspect_ratio"] in ("16:9", "9:16") else "16:9"
-        omni_dur = max(3, min(15, s["duration"]))
         omni_jobs.append({
             "id": s["id"],
-            "prompt": s["body"],
+            "prompt": prompts.get("omni", s["body"]),
+            **ref_fields,
             "duration": omni_dur,
             "aspect_ratio": omni_ratio,
             "resolution": omni_resolution,
             "output": f"videos/{s['id']}.mp4",
         })
 
-        flow_jobs.append({
+        flow_model = cfg["raw_model"] if cfg["raw_model"] and cfg["raw_model"] != "flow" else "omni-1.2-flash"
+        flow_mode = cfg["mode"] or ("ingredients" if (s.get("refs") and cfg["model_key"] == "veo") else "frames")
+        flow_res = cfg["resolution"] or ("720p" if omni_resolution == "360p" else omni_resolution)
+        flow_dur = s["duration"] if cfg["model_key"] == "veo" else omni_dur
+        flow_job: dict = {
             "id": s["id"],
-            "model": "omni-1.2-flash",
-            "mode": "frames",
+            "model": flow_model,
+            "mode": flow_mode,
             "start_frame": s["start_frame"],
-            "duration": omni_dur,
-            "aspect_ratio": omni_ratio,
-            "resolution": "720p" if omni_resolution == "360p" else omni_resolution,
+            "duration": flow_dur,
+            "aspect_ratio": s["aspect_ratio"] if s["aspect_ratio"] in ("16:9", "9:16") else omni_ratio,
+            "resolution": flow_res,
             "prompt_file": f"prompts/{s['id']}.txt",
-            "prompt": s["body"],
+            "prompt": prompts.get("omni", s["body"]),
+            **ref_fields,
             "output": f"videos/{s['id']}.mp4",
-        })
+        }
+        if s.get("end_frame"):
+            flow_job["end_frame"] = s["end_frame"]
+        if prompts:
+            flow_job["prompt_file"] = f"prompts/omni/{s['id']}.txt"
+            if cfg["model_key"] not in ("omni", "veo"):
+                flow_job["model"] = "omni-1.2-flash"
+        adapted_neg = model_specs.adapt_negative_for_model(cfg["negative"], cfg["raw_model"])
+        if adapted_neg:
+            flow_job["negativePrompt"] = ", ".join(adapted_neg)
+        flow_jobs.append(flow_job)
 
     (out_dir / "index.html").write_text(build_html(title, shots), encoding="utf-8")
     (out_dir / "all_prompts.txt").write_text("\n".join(all_txt_chunks), encoding="utf-8")
@@ -632,7 +794,7 @@ def compile_bundle(
         build_edl(title, shots, fps=fps), encoding="utf-8"
     )
     (out_dir / "rough_cut.fcpxml").write_text(
-        build_fcpxml(title, shots, sound_bed=sound_bed or None, fps=fps), encoding="utf-8"
+        build_fcpxml(title, shots, sound_bed=sound_bed or None, fps=fps, base_dir=out_dir), encoding="utf-8"
     )
 
     shot_entries = [
@@ -648,8 +810,18 @@ def compile_bundle(
             "camera": s["camera"],
             "post": s["post"],
             "prompt_file": f"prompts/{s['id']}.txt",
+            "prompt_sha256": s["prompt_sha256"],
             "video_file": s.get("video_file", f"videos/{s['id']}.mp4"),
-            **{key: s[key] for key in ("backend", "model") if key in s},
+            **{
+                key: s[key]
+                for key in (
+                    "backend", "model", "mode", "resolution",
+                    "negative", "negative_prompt", "negativePrompt",
+                    "end_frame", "prompt_checks",
+                )
+                if key in s
+            },
+            **({"characters": s["characters"]} if (s.get("characters") or s.get("cast_explicit")) else {}),
             "editorial": s["editorial"],
             "drama": s["drama"] or None,
         }
@@ -665,11 +837,7 @@ def compile_bundle(
         "total_duration_s": sum(s["duration"] for s in shots),
         "effective_duration_s": round(sum(s["editorial"]["effective_duration_s"] for s in shots), 3),
         "anchors": sorted({a for s in shots for a in s["anchors"]}),
-        "meta": sc.get("meta") or {
-            "aspect_ratio": shots[0]["aspect_ratio"],
-            "medium": "drama",
-            "backend": "flow",
-        },
+        "meta": eff_meta,
         "cast": sc.get("cast") or {},
         "assets": sc.get("assets") or {},
         "timeline_anchors": sc.get("timeline_anchors") or [],
@@ -698,6 +866,11 @@ def compile_bundle(
         },
         "shots": shot_entries,
     }
+    if seedance_jobs:
+        manifest["files"]["seedance_batch"] = "seedance_jobs.json"
+        (out_dir / "seedance_jobs.json").write_text(
+            json.dumps(seedance_jobs, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        )
     if "timeline" in sc:
         manifest["timeline"] = sc["timeline"]
     (out_dir / "production_manifest.json").write_text(
@@ -715,24 +888,34 @@ def main() -> int:
     ap.add_argument("--omni-resolution", choices=["360p", "720p", "1080p", "4k"], default="360p",
                     help="omni_jobs.json 预设分辨率（默认 360p 金丝雀预览）")
     ap.add_argument("--fps", type=int, default=24, help="EDL/FCPXML 帧率（默认 24）")
+    ap.add_argument("--structured", action="store_true", help="输入结构化 JSON 项目（shots 数组）")
     ap.add_argument("--sidecar", help="可选：v5.0 元数据 sidecar JSON（cast/assets/timeline_anchors/audio_spotting 等）")
     ap.add_argument("--json", action="store_true", help="输出编译摘要 JSON")
     args = ap.parse_args()
 
+    for warning in model_specs.staleness_warnings():
+        print(f"[WARN] {warning}", file=sys.stderr)
     try:
         src = pathlib.Path(args.input).read_text(encoding="utf-8", errors="replace")
         sc = None
         if args.sidecar:
             sc = json.loads(pathlib.Path(args.sidecar).read_text(encoding="utf-8"))
-        manifest = compile_bundle(
-            src, pathlib.Path(args.out_dir),
+        if args.structured and sc is not None:
+            raise ValueError("--structured includes its own sidecar metadata")
+        compile_input = compile_structured if args.structured else compile_bundle
+        manifest = compile_input(
+            json.loads(src) if args.structured else src, pathlib.Path(args.out_dir),
             title=args.title, default_ref=args.default_ref,
             omni_resolution=args.omni_resolution, fps=args.fps,
-            sidecar=sc,
+            **({} if args.structured else {"sidecar": sc}),
         )
     except (OSError, ValueError) as exc:
         print(f"[ERROR] {exc}", file=sys.stderr)
         return 1
+    for shot in manifest["shots"]:
+        for dialect, report in shot.get("prompt_checks", {}).items():
+            for error in report["errors"]:
+                print(f"[WARN] {shot['id']} {dialect}: {error}", file=sys.stderr)
     if args.json:
         print(json.dumps(manifest, ensure_ascii=False, indent=2))
     else:

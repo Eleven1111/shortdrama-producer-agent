@@ -25,7 +25,7 @@ OPTICS
 47° medium framing with natural shallow depth of field, rectilinear straight verticals, no fisheye, one lens locked.
 
 CAMERA
-Handheld at chest height, slow push-in toward <<<red_girl>>> to tighten intimacy as she notices someone down the street, never mounted on a tripod. All left/right = FROM CAMERA.
+Handheld at chest height, pans with <<<red_girl>>> as she turns to locate the approaching footsteps, never mounted on a tripod. All left/right = FROM CAMERA.
 
 ACTION TIMING
 0.0s–4.0s — First frame is occupied: <<<red_girl>>> stands under the awning holding a folded umbrella, fingers resting on the wet handle, breath faintly visible in cool air.
@@ -110,7 +110,7 @@ no music, no subtitles, no on-screen text, no watermark, no 3D render, no identi
 
 ```text
 Duration: 6s. 9:16. Single continuous shot, no scene cuts.
-Medium close-up at eye level with natural shallow depth of field, handheld camera gently pushing in. A slim East Asian woman in her mid-20s with short straight dark hair, wearing a faded dark-red knit cardigan over a white tee, stands under a rain-wet convenience store awning at dusk. Cool overcast daylight from the left meets warm tungsten window light from the right, fine rain mist in the air. [0-2s] She looks down at a damp folded note in her hand. [2-4s] Hearing footsteps off-screen left, she lifts her eyes and turns toward the alley. [4-6s] She whispers calmly: 你终于来了。 Steady light rain, distant wet traffic, soft footsteps.
+Handheld camera gently pushes in at eye level with natural shallow depth of field. A slim East Asian woman in her mid-20s with short straight dark hair, wearing a faded dark-red knit cardigan over a white tee, stands under a rain-wet convenience store awning at dusk. Cool overcast daylight from the left meets warm tungsten window light from the right, fine rain mist in the air. [0-2s] She looks down at a damp folded note in her hand. [2-4s] Hearing footsteps off-screen left, she lifts her eyes and turns toward the alley. [4-6s] She whispers calmly: 你终于来了。 Steady light rain, distant wet traffic, soft footsteps.
 No music.
 No subtitles.
 No on-screen text or watermarks.
@@ -131,7 +131,7 @@ retention_analysis:
 <Subject 1>: fully_preserved across the entire clip from <Picture 1>, keeping exact facial features, hairstyle, proportions, and dark-red knit cardigan over white tee while adapting lighting and pose to the rainy dusk scene.
 
 detailed_description:
-Live-action contemporary urban realism with natural film grain, cool blue-hour key light from the left, and warm tungsten rim light spilling from the convenience store window on the right. [Shot 1] A medium close-up handheld camera at eye level moves with a slow push in at slow speed toward <Subject 1>, who stands alone under the wet metal awning holding a folded damp paper note. Fine drizzle falls past dark wet asphalt and parked bicycles in the background. For the first three seconds she looks down at the damp paper, her fingers gently holding the crease as cool breath rises faintly in the air. Hearing footsteps approach from off-screen left, her gaze lifts first, followed by a calm turn of her head toward the left edge of frame. Her shoulders soften with quiet relief and the young woman with a low, steady voice (S1) says: <d>[Chinese] 你终于来了。</d> She holds her gaze off-screen left until the final frame. She is the only person visible in frame and the sole speaker; clean, natural footage with no on-screen text, subtitles, captions, or watermarks.
+Live-action contemporary urban realism with natural film grain, cool blue-hour key light from the left, and warm tungsten rim light spilling from the convenience store window on the right. [Shot 1] A medium close-up handheld camera at eye level holds still to isolate the change in expression on <Subject 1>, who stands alone under the wet metal awning holding a folded damp paper note. Fine drizzle falls past dark wet asphalt and parked bicycles in the background. For the first three seconds she looks down at the damp paper, her fingers gently holding the crease as cool breath rises faintly in the air. Hearing footsteps approach from off-screen left, her gaze lifts first, followed by a calm turn of her head toward the left edge of frame. Her shoulders soften with quiet relief and the young woman with a low, steady voice (S1) says: <d>[Chinese] 你终于来了。</d> She holds her gaze off-screen left until the final frame. She is the only person visible in frame and the sole speaker; clean, natural footage with no on-screen text, subtitles, captions, or watermarks.
 
 overall_soundscape:
 Steady light rain tapping on the metal awning, distant tires rolling across wet asphalt, soft approaching footsteps from off-screen left, subtle rustle of damp paper, and natural Mandarin speech from (S1).

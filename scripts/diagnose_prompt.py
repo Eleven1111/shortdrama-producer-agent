@@ -20,6 +20,7 @@ _SCRIPTS_DIR = str(pathlib.Path(__file__).resolve().parent)
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 import craft_lint  # noqa: E402
+import model_specs  # noqa: E402
 
 # 独立全大写段头（SCENE CONTEXT）、Markdown 段头（## Scene Context）、冒号行首（Lighting: ...）
 STANDALONE_SEC_RE = re.compile(r'^([A-Z][A-Z0-9 &/\'()-]{3,44})\s*$', re.M)
@@ -157,7 +158,9 @@ def sections_of(text: str) -> set[str]:
     return secs
 
 
-def diagnose(text: str, max_chars: int = 5000) -> dict:
+def diagnose(text: str, max_chars: int | None = None, *, run_craft: bool = True) -> dict:
+    if max_chars is None:
+        max_chars = int(model_specs.MODELS["seedance"]["prompt_max_chars"] or 5000)
     secs = sections_of(text)
     low = text.lower()
     positive = NEGATION_RE.sub(' ', text)
@@ -202,18 +205,21 @@ def diagnose(text: str, max_chars: int = 5000) -> dict:
     if not spec['has_ratio']:
         warnings.append('缺 Aspect ratio 声明')
     d = spec['declared_duration']
-    if d and d > 30:
-        warnings.append(f'声明 {d}s：超过 Seedance 2.5 的 30s 单次上限 —— 需走续写链或 Dreamina Long Video')
-    elif d and d > 15:
-        warnings.append(f'声明 {d}s：超过 Seedance 2.0 的 15s 上限（Seedance 2.5 支持至 30s，确认目标版本）')
+    sd25_hi = int(model_specs.get_model_spec("seedance-2.5")["max_dur"])
+    sd20_hi = int(model_specs.get_model_spec("seedance-2.0")["max_dur"])
+    if d and d > sd25_hi:
+        warnings.append(f'声明 {d}s：超过 Seedance 2.5 的 {sd25_hi}s 单次上限 —— 需走续写链或 Dreamina Long Video')
+    elif d and d > sd20_hi:
+        warnings.append(f'声明 {d}s：超过 Seedance 2.0 的 {sd20_hi}s 上限（Seedance 2.5 支持至 {sd25_hi}s，确认目标版本）')
     if len(text) < 300:
         warnings.append('全文不足 300 字符 —— 信息量偏薄，控制力可能不足（Seedance 推荐 800–4,500 字符）')
     if spec['over_char_budget']:
         warnings.append(f'全文 {len(text)} 字符超过平台预算上限 {max_chars} 字符 —— 需按压缩序裁剪至预算内')
 
-    c_err, c_warn = craft_lint.lint_craft(text, profile='generic', duration=d)
-    warnings.extend(c_err)
-    warnings.extend(c_warn)
+    if run_craft:
+        c_err, c_warn = craft_lint.lint_craft(text, profile='generic', duration=d)
+        warnings.extend(c_err)
+        warnings.extend(c_warn)
 
     return {
         'length': len(text),
@@ -261,7 +267,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description='Seedance Prompt 确定性诊断器')
     ap.add_argument('file', nargs='?', help='Prompt 文件路径；缺省读 stdin')
     ap.add_argument('--json', action='store_true', help='机器可读 JSON 输出')
-    ap.add_argument('--max-chars', type=int, default=5000, help='目标平台字符数上限（默认 5000）')
+    ap.add_argument('--max-chars', type=int, default=int(model_specs.MODELS['seedance']['prompt_max_chars'] or 5000), help='目标平台字符数上限（默认读取 model_specs）')
     ap.add_argument('--strict', action='store_true', help='存在内部矛盾或超字数预算时返回退出码 1')
     a = ap.parse_args()
 
