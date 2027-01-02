@@ -544,6 +544,7 @@ def check_deliver_stage(
     signature: pathlib.Path | None = None,
     require_signed_review: bool = False,
     allow_legacy_verdict: bool = False,
+    require_ai_disclosure: bool = False,
 ) -> dict:
     """Validate Stage 9 final delivery gate (PASS verdict + SHA256 + teardown == 0)."""
     errors: list[str] = []
@@ -645,6 +646,34 @@ def check_deliver_stage(
             if not has_audio:
                 warnings.append("交付成片未检测到音频流")
 
+    need_ai_disclosure = require_ai_disclosure or bool(
+        ((manifest or {}).get("compliance") or {}).get("require_ai_disclosure")
+    )
+    ai_disclosure_verified: bool | None = None
+    if need_ai_disclosure:
+        if not shutil.which("ffprobe"):
+            ai_disclosure_verified = False
+            errors.append("缺少 ffprobe，无法核验 AI 生成内容隐式标识元数据（需 format.tags.aigc_disclosure 或含 AIGC 的 comment）")
+        else:
+            fproc = subprocess.run(
+                ["ffprobe", "-v", "error", "-print_format", "json", "-show_format", str(video_path)],
+                capture_output=True, text=True, check=False,
+            )
+            if fproc.returncode != 0:
+                ai_disclosure_verified = False
+                errors.append(f"ffprobe 读取交付成片格式元数据失败: {fproc.stderr.strip()}")
+            else:
+                try:
+                    raw_tags = (json.loads(fproc.stdout).get("format") or {}).get("tags") or {}
+                except ValueError:
+                    raw_tags = {}
+                tags = {str(k).lower(): str(v).strip() for k, v in raw_tags.items() if v is not None}
+                has_aigc_tag = bool(tags.get("aigc_disclosure"))
+                has_aigc_comment = "aigc" in tags.get("comment", "").lower()
+                ai_disclosure_verified = has_aigc_tag or has_aigc_comment
+                if not ai_disclosure_verified:
+                    errors.append("缺少 AI 生成内容隐式标识元数据（需 format.tags.aigc_disclosure 或含 AIGC 的 comment）")
+
     return {
         "stage": "deliver",
         "errors": errors,
@@ -659,6 +688,7 @@ def check_deliver_stage(
             "critical_count": crit,
             "has_video": has_video,
             "has_audio": has_audio,
+            "ai_disclosure_verified": ai_disclosure_verified,
         },
     }
 
@@ -672,6 +702,7 @@ def main() -> int:
     ap.add_argument("--manifest", help="显式指定 production_manifest.json 路径")
     ap.add_argument("--require-signed-review", action="store_true")
     ap.add_argument("--allow-legacy-verdict", action="store_true", help="显式放行无 physical_probes.json 的历史裁决")
+    ap.add_argument("--require-ai-disclosure", action="store_true", help="deliver 阶段强制核验 AI 生成内容隐式标识元数据")
     ap.add_argument("--advisory-craft", action="store_true", help="按登记表将经验检查降为警告或建议")
     ap.add_argument("--mute-rule", action="append", default=[], help="仅用于经验规则对照实验")
     ap.add_argument("--rule-log", type=pathlib.Path, help="追加规则命中记录，不含剧本正文")
@@ -739,7 +770,8 @@ def main() -> int:
             ver = manifest_dir / ver
         res = check_deliver_stage(vp, ver, manifest=manifest_data, review_key=args.review_key,
                                   signature=args.signature, require_signed_review=args.require_signed_review,
-                                  allow_legacy_verdict=args.allow_legacy_verdict)
+                                  allow_legacy_verdict=args.allow_legacy_verdict,
+                                  require_ai_disclosure=args.require_ai_disclosure)
 
     try:
         rulebook.apply(res, advisory=args.advisory_craft, muted=args.mute_rule, log=args.rule_log)

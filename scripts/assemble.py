@@ -335,6 +335,87 @@ def render_sub_png(
     base.save(out_png)
 
 
+def _resolve_ai_disclosure(
+    manifest: dict,
+    *,
+    ai_disclosure_label: str | None = None,
+    ai_disclosure_meta: bool = False,
+) -> dict | None:
+    raw = (manifest.get("compliance") or {}).get("ai_disclosure")
+    cfg = raw if isinstance(raw, dict) else {}
+    enabled = bool(cfg.get("enabled", False))
+    position = str(cfg.get("position") or "top-right").strip().lower()
+    if position not in ("top-right", "bottom-right", "top-left", "bottom-left"):
+        raise ValueError(f"compliance.ai_disclosure.position 不支持: {position!r}")
+    explicit_label = str(cfg.get("explicit_label") or "").strip()
+    implicit_metadata = bool(cfg.get("implicit_metadata", True)) if enabled else False
+
+    if ai_disclosure_label is not None:
+        lbl = ai_disclosure_label.strip()
+        if not lbl:
+            raise ValueError("--ai-disclosure-label 不能为空")
+        enabled = True
+        explicit_label = lbl
+        implicit_metadata = True
+    elif ai_disclosure_meta:
+        enabled = True
+        implicit_metadata = True
+        if not cfg.get("enabled"):
+            explicit_label = ""
+
+    if not enabled:
+        return None
+    meta_label = explicit_label or "AI生成内容"
+    return {
+        "enabled": True,
+        "explicit_label": explicit_label,
+        "implicit_metadata": implicit_metadata,
+        "meta_label": meta_label,
+        "position": position,
+    }
+
+
+def render_ai_disclosure_badge(
+    out_png: pathlib.Path,
+    label: str,
+    *,
+    width: int = 1920,
+    height: int = 1080,
+    position: str = "top-right",
+) -> None:
+    """Render a subtle corner AI-content disclosure badge PNG with Pillow."""
+    from PIL import Image, ImageDraw  # type: ignore
+
+    base = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(base)
+    margin = max(4, int(round(min(width, height) * 0.028)))
+    max_text_w = max(16, width - margin * 2 - 12)
+    fsize = max(10, int(round(min(width, height) * 0.022)))
+    for size in range(fsize, 7, -1):
+        font = _find_cjk_font(size)
+        bb = draw.textbbox((0, 0), label, font=font)
+        tw, th = bb[2] - bb[0], bb[3] - bb[1]
+        if tw <= max_text_w:
+            fsize = size
+            break
+    else:
+        font = _find_cjk_font(8)
+        bb = draw.textbbox((0, 0), label, font=font)
+        tw, th = bb[2] - bb[0], bb[3] - bb[1]
+
+    pad_x = max(5, int(round(fsize * 0.55)))
+    pad_y = max(3, int(round(fsize * 0.30)))
+    bw = tw + pad_x * 2
+    bh = th + pad_y * 2
+    x = margin if "left" in position else max(0, width - margin - bw)
+    y = margin if "top" in position else max(0, height - margin - bh)
+    radius = max(3, min(8, bh // 3))
+    draw.rounded_rectangle([x, y, x + bw, y + bh], radius=radius, fill=(8, 12, 18, 145))
+    draw.text((x + pad_x - bb[0], y + pad_y - bb[1]), label, font=font, fill=(242, 245, 248, 215))
+    out_png.parent.mkdir(parents=True, exist_ok=True)
+    base.save(out_png)
+
+
 def _resolve_path(raw: str | None, base_dir: pathlib.Path) -> pathlib.Path | None:
     if not raw:
         return None
@@ -619,11 +700,18 @@ def assemble_film(
     ledger_path: pathlib.Path | None = None,
     work_dir: pathlib.Path | None = None,
     export_score_stem: pathlib.Path | None = None,
+    ai_disclosure_label: str | None = None,
+    ai_disclosure_meta: bool = False,
     dry_run: bool = False,
 ) -> dict:
     manifest_dir = manifest_path.parent
     manifest_bytes = manifest_path.read_bytes()
     manifest = json.loads(manifest_bytes)
+    disclosure = _resolve_ai_disclosure(
+        manifest,
+        ai_disclosure_label=ai_disclosure_label,
+        ai_disclosure_meta=ai_disclosure_meta,
+    )
     plan = build_cinema_plan(
         manifest,
         manifest_dir,
@@ -664,6 +752,9 @@ def assemble_film(
         plan["crf"] = crf
     if preset is not None:
         plan["preset"] = preset
+
+    if disclosure is not None:
+        plan["ai_disclosure"] = disclosure
 
     out_ledger = ledger_path or out_path.with_name(f"{out_path.stem}_timeline_ledger.json")
     if dry_run:
@@ -1004,6 +1095,30 @@ def assemble_film(
         [ffmpeg_bin, "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(concat_txt), "-c", "copy", str(video_only)],
         check=True,
     )
+    mux_video = video_only
+    if disclosure and disclosure["explicit_label"]:
+        badge_png = wdir / "ai_disclosure_badge.png"
+        render_ai_disclosure_badge(
+            badge_png,
+            disclosure["explicit_label"],
+            width=w,
+            height=h,
+            position=disclosure["position"],
+        )
+        video_badged = wdir / "video_only_disclosed.mp4"
+        subprocess.run(
+            [
+                ffmpeg_bin, "-y", "-v", "error",
+                "-i", str(video_only),
+                "-loop", "1", "-framerate", str(target_fps), "-i", str(badge_png),
+                "-filter_complex", "[0:v][1:v]overlay=0:0:shortest=1[vout]",
+                "-map", "[vout]", "-frames:v", str(frame_cursor),
+                "-c:v", "libx264", "-preset", encode_preset, "-crf", str(encode_crf),
+                "-pix_fmt", "yuv420p", "-r", str(target_fps), "-an", str(video_badged),
+            ],
+            check=True,
+        )
+        mux_video = video_badged
 
     # Build continuous BGM track (multi-cue spotting, single-file fallback, or silent base track)
     bgm_full = wdir / "bgm_scored.wav"
@@ -1172,16 +1287,31 @@ def assemble_film(
     else:
         shutil.copyfile(mix_raw, mix_master)
 
-    subprocess.run(
-        [
-            ffmpeg_bin, "-y", "-v", "error",
-            "-i", str(video_only), "-i", str(mix_master),
-            "-map", "0:v:0", "-map", "1:a:0",
-            "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2",
-            "-movflags", "+faststart", str(out_path),
-        ],
-        check=True,
-    )
+    mux_cmd = [
+        ffmpeg_bin, "-y", "-v", "error",
+        "-i", str(mux_video), "-i", str(mix_master),
+        "-map", "0:v:0", "-map", "1:a:0",
+        "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2",
+    ]
+    movflags = "+faststart"
+    if disclosure and disclosure["implicit_metadata"]:
+        meta_payload = json.dumps(
+            {
+                "aigc": True,
+                "label": disclosure["meta_label"],
+                "explicit_label": disclosure["explicit_label"],
+                "generator": "shortdrama-producer",
+            },
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
+        mux_cmd += [
+            "-metadata", f"comment=AIGC: {disclosure['meta_label']}",
+            "-metadata", f"aigc_disclosure={meta_payload}",
+        ]
+        movflags = "+use_metadata_tags+faststart"
+    mux_cmd += ["-movflags", movflags, str(out_path)]
+    subprocess.run(mux_cmd, check=True)
 
     out_info = probe_video_info(out_path)
     if out_info["frame_count"] != frame_cursor:
@@ -1219,6 +1349,12 @@ def assemble_film(
         "cuts": cuts,
         "card_windows": card_windows,
         "silence_windows": [[round(a, 3), round(b, 3)] for a, b in silence_windows],
+        **({"ai_disclosure": {
+            "enabled": True,
+            "explicit_label": disclosure["explicit_label"],
+            "implicit_metadata": disclosure["implicit_metadata"],
+            "position": disclosure["position"],
+        }} if disclosure else {}),
         "segments": ledger_segments,
     }
     out_ledger.parent.mkdir(parents=True, exist_ok=True)
@@ -1275,6 +1411,8 @@ def main() -> int:
     ap.add_argument("--ledger", help="可选：自定义 timeline_ledger.json 输出路径")
     ap.add_argument("--work-dir", help="可选：中间片段工作目录")
     ap.add_argument("--export-score-stem", help="可选：额外导出独立配乐分轨 WAV（供 Stage 8 独立听审）")
+    ap.add_argument("--ai-disclosure-label", default=None, help="启用 AI 生成内容显式角标与隐式元数据标识")
+    ap.add_argument("--ai-disclosure-meta", action="store_true", help="仅启用 AI 生成内容隐式元数据标识（默认标签 AI生成内容）")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args()
@@ -1299,6 +1437,8 @@ def main() -> int:
             ledger_path=pathlib.Path(args.ledger).expanduser().resolve() if args.ledger else None,
             work_dir=pathlib.Path(args.work_dir).expanduser().resolve() if args.work_dir else None,
             export_score_stem=pathlib.Path(args.export_score_stem).expanduser().resolve() if args.export_score_stem else None,
+            ai_disclosure_label=args.ai_disclosure_label,
+            ai_disclosure_meta=args.ai_disclosure_meta,
             dry_run=args.dry_run,
         )
     except Exception as exc:

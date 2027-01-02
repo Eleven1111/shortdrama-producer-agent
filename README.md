@@ -13,7 +13,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Version](https://img.shields.io/badge/version-5.6.0-blue.svg)](manifest.json)
-[![Corpus](https://img.shields.io/badge/corpus-1%2C076%20clean%20patterns-green.svg)](packs/seedance-retrieval/seedance_corpus.jsonl.gz)
+[![Corpus](https://img.shields.io/badge/corpus-14%20original%20%2B%201%2C062%20stats-green.svg)](packs/seedance-retrieval/seedance_corpus.jsonl.gz)
 [![Dependencies](https://img.shields.io/badge/dependencies-python3%20stdlib%20%2B%20ffmpeg%2FPillow-brightgreen.svg)](scripts)
 [![CI](https://github.com/Eleven1111/shortdrama-producer-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/Eleven1111/shortdrama-producer-agent/actions/workflows/ci.yml)
 
@@ -80,7 +80,7 @@
 **按需扩展包（`packs/`，用到哪类题材才加载，不占平时上下文）**：
 - `packs/series/`：60–100 集商业连载竖屏微短剧协议 + 五维世界状态账本校验器（`world_state_check.py`）。
 - `packs/hk-craft/`：港式戏剧动力学（戏肉/权力反转/集尾卡点）与动作动能剪辑协议。
-- `packs/seedance-retrieval/`：1,076 条清洁版权结构指纹与 SQLite FTS5 本地零依赖检索器（`seedance_search.py`）。
+- `packs/seedance-retrieval/`：14 条原创范式卡 + 1,062 条元数据派生结构统计与 SQLite FTS5 本地零依赖检索器（`seedance_search.py`）。
 
 ---
 
