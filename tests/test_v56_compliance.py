@@ -63,10 +63,11 @@ def _write_legacy_pass_verdict(verdict_path: Path, video_path: Path) -> None:
 @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "requires ffmpeg and ffprobe")
 class TestAIDisclosureCompliance(unittest.TestCase):
     def _make_project(self, root: Path, *, compliance: dict | None = None) -> Path:
+        root.mkdir(parents=True, exist_ok=True)
         clip = root / "clip.mp4"
         subprocess.run(
             [
-                "ffmpeg", "-v", "error",
+                "ffmpeg", "-y", "-v", "error",
                 "-f", "lavfi", "-i", "color=c=0x224466:s=320x180:r=24:d=1",
                 "-f", "lavfi", "-i", "sine=f=440:r=48000:d=1",
                 "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",
@@ -150,7 +151,7 @@ class TestAIDisclosureCompliance(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             mp = self._make_project(
-                root,
+                root / "disclosed",
                 compliance={
                     "ai_disclosure": {
                         "enabled": True,
@@ -175,7 +176,7 @@ class TestAIDisclosureCompliance(unittest.TestCase):
             self.assertTrue(res_ok["metrics"]["ai_disclosure_verified"])
 
             # Plain clip without AI metadata fails when required
-            mp_plain = self._make_project(root)
+            mp_plain = self._make_project(root / "plain")
             plain = root / "plain.mp4"
             assemble.assemble_film(mp_plain, plain)
             plain_verdict = root / "plain_verdict.json"
