@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import argparse
 import datetime
-import hashlib
 import json
 import pathlib
 import re
@@ -26,6 +25,7 @@ if str(HERE) not in sys.path:
 
 import assemble
 import audit_evidence
+import common_io  # noqa: E402
 import edit_check  # noqa: E402
 import model_specs  # noqa: E402
 import prompt_compiler
@@ -507,12 +507,7 @@ def check_prerender_stage(
     }
 
 
-def _sha256_file(path: pathlib.Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as fh:
-        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
-            h.update(chunk)
-    return h.hexdigest()
+_sha256_file = common_io.sha256_file
 
 
 def detect_test_pattern(video: pathlib.Path) -> bool | None:

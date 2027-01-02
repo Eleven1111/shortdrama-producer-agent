@@ -32,6 +32,7 @@ import sys
 _SCRIPTS_DIR = str(pathlib.Path(__file__).resolve().parent)
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
+import common_io  # noqa: E402
 import model_specs  # noqa: E402
 import prompt_compiler
 
@@ -157,11 +158,8 @@ def lint_file(path: pathlib.Path) -> dict:
     }
 
 
-def _resolve_path(raw: str | None, base_dir: pathlib.Path) -> pathlib.Path | None:
-    if not raw:
-        return None
-    p = pathlib.Path(raw)
-    return p if p.is_absolute() else (base_dir / p)
+_resolve_path = common_io.resolve_path
+_sha256_file = common_io.sha256_file
 
 
 def lint_manifest(manifest: dict, manifest_dir: pathlib.Path) -> dict:
@@ -190,14 +188,6 @@ def lint_manifest(manifest: dict, manifest_dir: pathlib.Path) -> dict:
         "warnings": warnings,
         "findings": findings,
     }
-
-
-def _sha256_file(path: pathlib.Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as fh:
-        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 def _resolve_ref_entries(

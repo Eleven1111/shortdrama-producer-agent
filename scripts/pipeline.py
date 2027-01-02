@@ -43,6 +43,7 @@ if str(HERE) not in sys.path:
 import animatic  # noqa: E402
 import audit_evidence  # noqa: E402
 import audit_pack  # noqa: E402
+import common_io  # noqa: E402
 import continuity_check  # noqa: E402
 import craft_lint  # noqa: E402
 import diagnose_prompt  # noqa: E402
@@ -57,19 +58,9 @@ DEFAULT_PROBE_HOSTS = ("oauth2.googleapis.com", "daily-cloudcode-pa.googleapis.c
 FAKE_IP_PREFIX = "198.18."
 
 
-def _sha256_file(path: pathlib.Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as fh:
-        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
-            h.update(chunk)
-    return h.hexdigest()
-
-
-def _resolve_path(raw: str | None, base_dir: pathlib.Path) -> pathlib.Path | None:
-    if not raw:
-        return None
-    p = pathlib.Path(raw)
-    return p if p.is_absolute() else (base_dir / p)
+_sha256_file = common_io.sha256_file
+_resolve_path = common_io.resolve_path
+_extract_assets_flat = common_io.extract_assets_flat
 
 
 def _probe_host_curl(host: str, *, bypass_proxy: bool, timeout_s: int = 5) -> dict:
@@ -190,28 +181,6 @@ def run_probe(
         "advice": advice,
         "recommended_model_tier": "fast",
     }
-
-
-def _extract_assets_flat(manifest: dict) -> list[tuple[str, str, str]]:
-    """Return list of (asset_id, kind, relative_path) supporting both flat and nested manifest.assets."""
-    assets = manifest.get("assets") or {}
-    items: list[tuple[str, str, str]] = []
-    if not isinstance(assets, dict):
-        return items
-    group_map = {"characters": "char", "props": "prop", "locations": "loc"}
-    for key, val in assets.items():
-        if key in group_map and isinstance(val, dict):
-            kind = group_map[key]
-            for eid, rel in val.items():
-                if isinstance(rel, str) and rel.strip():
-                    items.append((str(eid), kind, rel.strip()))
-        elif isinstance(val, dict) and isinstance(val.get("path"), str):
-            raw_kind = str(val.get("kind") or "ent").lower()
-            kind = {"character": "char", "char": "char", "prop": "prop", "location": "loc", "loc": "loc"}.get(raw_kind, "ent")
-            items.append((str(key), kind, val["path"].strip()))
-        elif key == "hero" and isinstance(val, str) and val.strip():
-            items.append(("hero", "hero", val.strip()))
-    return items
 
 
 def build_contact_sheets(

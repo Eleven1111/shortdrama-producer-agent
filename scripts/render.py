@@ -14,8 +14,9 @@ import subprocess
 import time
 
 if __package__:
-    from . import flow_batch, runs
+    from . import common_io, flow_batch, runs
 else:
+    import common_io
     import flow_batch
     import runs
 
@@ -45,7 +46,7 @@ def prepare(job, root):
         raise ValueError("invalid Omni duration, aspect or resolution")
     record = dict(trial=job.get("trial", 1), case=job.get("case","production"), shot=job["id"], backend=MODEL,
                   prompt=prompt, prompt_sha=digest(prompt.encode()), rules_version=VERSION,
-                  refs_sha=[flow_batch._sha256_file(p) for p in refs], seed=None,
+                  refs_sha=[common_io.sha256_file(p) for p in refs], seed=None,
                   duration=duration, aspect=aspect, resolution=resolution,
                   situation=job.get("situation",""), difficulty=job.get("difficulty",""),
                   strategy=job.get("strategy",""), ref_types=job.get("ref_types",[]))
@@ -139,7 +140,7 @@ def place(source, target):
     if target.is_symlink():
         raise ValueError("refusing symlink output")
     if target.exists():
-        if flow_batch._sha256_file(target) != flow_batch._sha256_file(source):
+        if common_io.sha256_file(target) != common_io.sha256_file(source):
             raise ValueError(f"refusing to overwrite {target}")
         return
     with tempfile.NamedTemporaryFile(dir=target.parent) as tmp:

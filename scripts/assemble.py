@@ -29,8 +29,9 @@ import warnings as pywarnings
 import wave
 
 if __package__:
-    from . import continuity_contract
+    from . import common_io, continuity_contract
 else:
+    import common_io
     import continuity_contract
 
 
@@ -594,12 +595,7 @@ def _screen_plate(path, text, box, width, height):
     plate.save(path)
 
 
-def _sha256_file(path: pathlib.Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as fh:
-        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
-            h.update(chunk)
-    return h.hexdigest()
+_sha256_file = common_io.sha256_file
 
 
 def assemble_film(

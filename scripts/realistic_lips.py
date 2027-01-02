@@ -9,6 +9,11 @@ import statistics
 import subprocess
 import tempfile
 
+if __package__:
+    from . import common_io
+else:
+    import common_io
+
 
 def pick(faces, box, previous):
     left, top, right, bottom = box
@@ -49,15 +54,15 @@ def lag(reference, current, fps):
 
 
 def _extract(video, start, count, fps, width, height):
-    swift = shutil.which("swift")
-    if not swift:
+    if not (shutil.which("swiftc") or shutil.which("swift")):
         raise RuntimeError("Swift unavailable")
     cmd = ["ffmpeg", "-nostdin", "-v", "error", "-ss", str(start), "-i", str(video)]
     with tempfile.TemporaryDirectory() as folder:
         subprocess.run(cmd + ["-map", "0:v:0", "-frames:v", str(count), "-fps_mode", "passthrough",
                               str(Path(folder) / "%06d.png")], check=True, capture_output=True, timeout=120)
-        output = subprocess.run([swift, str(Path(__file__).with_name("vision_lips.swift")),
-                                 folder, str(width), str(height)], capture_output=True, check=True, timeout=300)
+        swift_cmd = common_io.compile_swift_tool(Path(__file__).with_name("vision_lips.swift"))
+        output = subprocess.run(swift_cmd + [folder, str(width), str(height)],
+                                capture_output=True, check=True, timeout=300)
         faces = [json.loads(line) for line in output.stdout.splitlines()]
     if len(faces) != count:
         raise RuntimeError("incomplete frame extraction")
@@ -129,8 +134,8 @@ def measure(video, plan, media):
         if not media["has_audio"] or media["vfr_detected"] or not fps:
             row["reason"] = "requires CFR with audio"
             continue
-        first = round(start*fps)
-        count = round(end*fps)-first
+        first = round(start * fps)
+        count = max(1, round((end - start) * fps))
         previous = None
         try:
             for i, (faces, db) in enumerate(_extract(video, first/fps, count, fps, width, height)):

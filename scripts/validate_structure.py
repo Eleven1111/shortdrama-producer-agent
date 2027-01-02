@@ -158,7 +158,13 @@ def check_manifest_and_version(errors: list[str]) -> None:
         if rel not in decl_packs:
             errors.append(f'孤儿按需包文件（未登记 manifest.dependencies.packs）: {rel}')
 
-    for group in ('scripts', 'references', 'packs', 'data'):
+    decl_docs = set(m.get('dependencies', {}).get('docs', []))
+    for p in sorted((ROOT / 'docs').glob('*.md')):
+        rel = p.relative_to(ROOT).as_posix()
+        if rel not in decl_docs:
+            errors.append(f'孤儿文档（未登记 manifest.dependencies.docs）: {rel}')
+
+    for group in ('scripts', 'references', 'packs', 'data', 'docs'):
         for rel in m.get('dependencies', {}).get(group, []):
             if not (ROOT / rel).exists():
                 errors.append(f'manifest 指向不存在文件: {rel}')
@@ -206,6 +212,10 @@ def check_hygiene_and_legal(errors: list[str]) -> None:
     scan_paths += list((ROOT / 'scripts').glob('*.py'))
     scan_paths += list((ROOT / 'packs').rglob('*.md'))
     scan_paths += list((ROOT / 'packs').rglob('*.py'))
+    scan_paths += list((ROOT / 'docs').rglob('*.md'))
+    scan_paths += list((ROOT / 'benchmark').glob('*.md'))
+    scan_paths += list((ROOT / 'benchmark').glob('*.py'))
+    scan_paths += list((ROOT / 'scripts').glob('*.swift'))
     for p in scan_paths:
         rel = p.relative_to(ROOT).as_posix()
         txt = p.read_text(encoding='utf-8', errors='replace')
