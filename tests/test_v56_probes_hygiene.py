@@ -68,14 +68,18 @@ def test_compile_swift_tool_fallback_and_cache(tmp_path: Path, monkeypatch: pyte
 
     # (b) Compile once with mocked swiftc, reuse cache on second call.
     compile_calls: list[list[str]] = []
+    version_box = ["Apple Swift version 6.0 (swiftlang-6.0.0)"]
 
     def fake_run(cmd, **kw):
+        if "--version" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, stdout=version_box[0], stderr="")
         compile_calls.append(list(cmd))
         out = Path(cmd[cmd.index("-o") + 1])
         out.write_text("#!/bin/sh\necho ok\n", encoding="utf-8")
         os.chmod(out, 0o755)
         return subprocess.CompletedProcess(cmd, 0)
 
+    common_io._swiftc_tag.cache_clear()
     monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/swiftc" if name == "swiftc" else None)
     monkeypatch.setattr(subprocess, "run", fake_run)
 
@@ -85,6 +89,14 @@ def test_compile_swift_tool_fallback_and_cache(tmp_path: Path, monkeypatch: pyte
     assert len(compile_calls) == 1
     assert Path(first[0]).is_file() and os.access(first[0], os.X_OK)
     assert str(cache_root) in first[0]
+
+    # (c) Changing swiftc version invalidates the cache key.
+    version_box[0] = "Apple Swift version 6.1 (swiftlang-6.1.0)"
+    common_io._swiftc_tag.cache_clear()
+    third = common_io.compile_swift_tool(src)
+    assert third != first
+    assert len(compile_calls) == 2
+    assert Path(third[0]).is_file() and os.access(third[0], os.X_OK)
 
 
 def test_media_judge_speech_skips_ffmpeg_when_whisper_missing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -114,6 +114,12 @@ def test_render_ingredients_veo_lite_and_rejections(tmp_path):
     assert veo_rec["backend"] == "veo-lite"
     assert veo_rec["resolution"] == "default"
 
+    veo_job_8s = dict(veo_job, duration=8)
+    veo_job_8s_1080 = dict(veo_job_8s, resolution="1080p")
+    _, veo_rec_8s, _ = render.prepare(veo_job_8s, tmp_path)
+    _, veo_rec_8s_1080, _ = render.prepare(veo_job_8s_1080, tmp_path)
+    assert render._sd_key(veo_job_8s, tmp_path, veo_rec_8s) == render._sd_key(veo_job_8s_1080, tmp_path, veo_rec_8s_1080)
+
     with pytest.raises(ValueError, match="4/6/8s"):
         render.prepare(dict(veo_job, duration=5), tmp_path)
 

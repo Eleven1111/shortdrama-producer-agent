@@ -1,9 +1,11 @@
 """Shared pure-stdlib I/O helpers and cached Swift Vision runner."""
 from __future__ import annotations
 
+import functools
 import hashlib
 import os
 import pathlib
+import platform
 import shutil
 import subprocess
 import tempfile
@@ -55,21 +57,40 @@ def extract_assets_flat(manifest: dict) -> list[tuple[str, str, str]]:
     return [(aid, kind, rel) for aid, kind, rel, _ in extract_asset_entries(manifest)]
 
 
+@functools.lru_cache(maxsize=4)
+def _swiftc_tag(swiftc: str) -> str:
+    """Return a short hash tag capturing OS, arch, swiftc path, and version."""
+    try:
+        proc = subprocess.run(
+            [swiftc, "--version"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        version_text = (proc.stdout or proc.stderr or "").strip()
+    except (OSError, subprocess.SubprocessError):
+        version_text = ""
+    raw = f"{platform.system()}|{platform.machine()}|{swiftc}|{version_text}"
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:8]
+
+
 def compile_swift_tool(swift_src: pathlib.Path) -> list[str]:
     """Compile a Swift source file once into a temp cache dir, or fall back to `swift`."""
     swiftc = shutil.which("swiftc")
     if swiftc:
         sha12 = sha256_file(swift_src)[:12]
+        tc_tag = _swiftc_tag(swiftc)
         uid = os.getuid() if hasattr(os, "getuid") else 0
         cache_dir = pathlib.Path(tempfile.gettempdir()) / f"shortdrama_producer_swift_cache_{uid}"
-        bin_path = cache_dir / f"{swift_src.stem}_{sha12}"
+        bin_path = cache_dir / f"{swift_src.stem}_{sha12}_{tc_tag}"
         if bin_path.is_file() and os.access(bin_path, os.X_OK):
             return [str(bin_path)]
         tmp_bin: pathlib.Path | None = None
         try:
             cache_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
             os.chmod(cache_dir, 0o700)
-            fd, tmp_name = tempfile.mkstemp(prefix=f"{swift_src.stem}_{sha12}_", dir=cache_dir)
+            fd, tmp_name = tempfile.mkstemp(prefix=f"{swift_src.stem}_{sha12}_{tc_tag}_", dir=cache_dir)
             os.close(fd)
             tmp_bin = pathlib.Path(tmp_name)
             subprocess.run(

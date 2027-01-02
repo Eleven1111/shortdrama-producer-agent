@@ -41,7 +41,11 @@ def _pipeline_module():
 
 def _sd_key(job, root, record):
     eff_res = record["resolution"] if record["resolution"] != "default" else "720p"
-    return flow_batch.shot_cache_key(job, root, resolution=eff_res)
+    norm_job = job
+    if record["resolution"] == "default":
+        norm_job = dict(job)
+        norm_job.pop("resolution", None)
+    return flow_batch.shot_cache_key(norm_job, root, resolution=eff_res)
 
 
 def digest(data):
@@ -94,7 +98,7 @@ def prepare(job, root):
     raw_resolution = job.get("resolution")
     resolution = str(raw_resolution).strip().lower() if raw_resolution is not None else ""
     val_mode = "fl2v" if ef_path is not None else mode
-    spec_errors, spec_warnings = flow_batch.model_specs.validate_shot_spec(
+    spec_errors, _ = flow_batch.model_specs.validate_shot_spec(
         spec_key,
         duration=duration,
         aspect_ratio=aspect,
