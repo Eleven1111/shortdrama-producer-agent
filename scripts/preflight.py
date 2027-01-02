@@ -166,9 +166,16 @@ def check_script_stage(
     duration_s: float | None = None,
     brief: dict | None = None,
     creative_tests: dict | None = None,
+    base_dir: pathlib.Path | None = None,
 ) -> dict:
     """Validate Stage 2 independent screenplay (script.md)."""
     header_ct = ad_gate._parse_headers(script_text).get("content_type", "").strip().lower()
+    explicit_ct_errors: list[str] = []
+    if content_type is None and not ((manifest or {}).get("meta") or {}).get("content_type") and not (manifest or {}).get("content_type"):
+        if header_ct and header_ct not in compliance_check.VALID_CONTENT_TYPES:
+            explicit_ct_errors.append(
+                f"非法 # content_type: `{header_ct}`（允许：{', '.join(compliance_check.VALID_CONTENT_TYPES)}）"
+            )
     eff_type = str(
         content_type
         or ((manifest or {}).get("meta") or {}).get("content_type")
@@ -180,7 +187,7 @@ def check_script_stage(
         eff_type = "drama"
 
     lint_res = script_lint.lint_script(script_text, mode=mode, content_type=eff_type)
-    errors = list(lint_res["errors"])
+    errors = list(explicit_ct_errors) + list(lint_res["errors"])
     warnings = list(lint_res["warnings"])
     metrics = dict(lint_res["metrics"])
 
@@ -209,7 +216,7 @@ def check_script_stage(
         metrics["ad_gate"] = ad_res["metrics"]
 
         comp_res = compliance_check.check_compliance(
-            manifest, script_text, stage="script", content_type=eff_type
+            manifest, script_text, stage="script", content_type=eff_type, base_dir=base_dir
         )
         errors.extend(comp_res["errors"])
         warnings.extend(comp_res["warnings"])
@@ -639,6 +646,7 @@ def check_deliver_stage(
     require_signed_review: bool = False,
     allow_legacy_verdict: bool = False,
     require_ai_disclosure: bool = False,
+    base_dir: pathlib.Path | None = None,
 ) -> dict:
     """Validate Stage 9 final delivery gate (PASS verdict + SHA256 + teardown == 0)."""
     errors: list[str] = []
@@ -760,9 +768,20 @@ def check_deliver_stage(
             manifest,
             stage="deliver",
             video_path=video_path,
+            base_dir=base_dir or video_path.parent,
             content_type=content_type,
             require_ai_disclosure=require_ai_disclosure,
         )
+        if ai_disclosure_verified is None and any(
+            f.get("rule_id") == "AI_DISCLOSURE_CN" and f.get("detail") == "implicit_metadata"
+            for f in comp_res["findings"]
+        ):
+            ai_disclosure_verified = False
+        elif ai_disclosure_verified is None and (
+            content_type in {"ad", "branded_drama"}
+            or ((manifest.get("compliance") or {}).get("ai_disclosure") or {}).get("enabled") is True
+        ):
+            ai_disclosure_verified = not any("隐式标识" in e for e in comp_res["errors"])
         for ce in comp_res["errors"]:
             if ce not in errors:
                 errors.append(ce)
@@ -855,6 +874,7 @@ def main() -> int:
             duration_s=args.duration_s,
             brief=brief_data,
             creative_tests=tests_data,
+            base_dir=manifest_dir if args.manifest else pathlib.Path(sp).expanduser().resolve().parent,
         )
     elif args.stage == "pre-render":
         mp_raw = args.manifest or args.target
@@ -870,6 +890,7 @@ def main() -> int:
             require_keyframes=args.require_keyframes,
             brief=brief_data,
             creative_tests=tests_data,
+            base_dir=manifest_dir if args.manifest else pathlib.Path(sp).expanduser().resolve().parent,
         )
     else:
         vp_raw = args.video or args.target or (manifest_data.get("output_video") if manifest_data else None)
@@ -886,7 +907,8 @@ def main() -> int:
         res = check_deliver_stage(vp, ver, manifest=manifest_data, review_key=args.review_key,
                                   signature=args.signature, require_signed_review=args.require_signed_review,
                                   allow_legacy_verdict=args.allow_legacy_verdict,
-                                  require_ai_disclosure=args.require_ai_disclosure)
+                                  require_ai_disclosure=args.require_ai_disclosure,
+                                  base_dir=manifest_dir if args.manifest else vp.parent)
 
     try:
         rulebook.apply(res, advisory=args.advisory_craft, muted=args.mute_rule, log=args.rule_log)

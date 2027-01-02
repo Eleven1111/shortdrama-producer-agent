@@ -217,6 +217,44 @@ def _normalize_claims(manifest: dict) -> list[dict]:
     return list(dedup.values())
 
 
+def _norm_claim_key(text: str) -> str:
+    return re.sub(r"[\s，。、；：,.!！?？\"'“”‘’()（）\[\]【】]+", "", str(text or "").strip().lower())
+
+
+def _is_claim_covered(hit: str, substantiated_texts: list[str]) -> bool:
+    """Require exact normalized match (or registered claim covering the entire hit); never let a short stub waive a broader claim."""
+    nh = _norm_claim_key(hit)
+    if not nh:
+        return False
+    for st in substantiated_texts:
+        ns = _norm_claim_key(st)
+        if not ns:
+            continue
+        if nh == ns:
+            return True
+        if len(nh) >= 2 and nh in ns:
+            return True
+    return False
+
+
+def _is_valid_ad_identity(comp: dict, ad_id_cfg: dict, ad_label: str) -> bool:
+    """Require structured positive disclosure — never substring-match negated prose."""
+    neg_re = re.compile(r"(?:非|不[是接做含]|无|没有|并非)\s*【?\s*广告")
+    if ad_id_cfg.get("enabled") is True:
+        lbl = ad_label or "广告"
+        if "广告" in lbl and not neg_re.search(lbl):
+            return True
+    elif ad_label and ("广告" in ad_label) and not neg_re.search(ad_label):
+        return True
+    discs = comp.get("disclosures")
+    if isinstance(discs, list):
+        for item in discs:
+            s = str(item or "").strip()
+            if s in {"广告", "【广告】", "广告标识"}:
+                return True
+    return False
+
+
 def _is_claim_substantiated(claim_entry: dict, base_dir: pathlib.Path | None, *, skip_file_check: bool) -> tuple[bool, str]:
     ev_file = str(claim_entry.get("evidence_file") or "").strip()
     ev_ref = str(claim_entry.get("evidence_ref") or "").strip()
@@ -327,7 +365,7 @@ def check_compliance(
         hit = m.group(0).strip()
         if hit in unsubst_seen:
             continue
-        if any(hit in st or st in hit for st in substantiated_texts):
+        if _is_claim_covered(hit, substantiated_texts):
             continue
         unsubst_seen.add(hit)
         msg = f"未建账功效/排名/数据宣称 `{hit}`：须在 compliance.claims 登记证据文件（evidence_file/evidence_ref）与适用范围（scope）"
@@ -422,7 +460,7 @@ def check_compliance(
         ad_label = str(ad_id_cfg.get("label") or "").strip()
         if not ad_label and isinstance(comp.get("ad_identity"), str):
             ad_label = comp["ad_identity"].strip()
-        has_ad_word = ("广告" in ad_label) or bool(ad_id_cfg.get("enabled") and "广告" in (ad_label or "广告")) or ("【广告】" in text_blob) or ("广告" in str(comp.get("disclosures") or ""))
+        has_ad_word = _is_valid_ad_identity(comp, ad_id_cfg, ad_label)
         if not has_ad_word:
             msg = "种草/测评/带购物链接广告须显著标明“广告”身份（《互联网广告管理办法》第九条）"
             errors.append(msg)

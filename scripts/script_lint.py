@@ -378,7 +378,12 @@ def lint_script(text: str, *, mode: str = "generic", content_type: str | None = 
     warnings: list[str] = []
 
     if content_type is None:
-        eff_content_type = mode if mode in VALID_CONTENT_TYPES else "drama"
+        m_ct = re.search(r"(?m)^\s*#\s*content_type\s*[:：]\s*(\S+)\s*$", text, re.I)
+        hdr_ct = m_ct.group(1).strip().lower() if m_ct else ""
+        if hdr_ct in VALID_CONTENT_TYPES:
+            eff_content_type = hdr_ct
+        else:
+            eff_content_type = mode if mode in VALID_CONTENT_TYPES else "drama"
     else:
         eff_content_type = content_type.strip().lower()
     if eff_content_type not in VALID_CONTENT_TYPES:

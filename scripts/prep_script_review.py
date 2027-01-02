@@ -185,7 +185,9 @@ def verify_blind_read(
     blocking_authority = bool(
         isinstance(calibration, dict)
         and calibration.get("blocking_authority") is True
-        and int(calibration.get("score") or 0) >= 9
+        and type(calibration.get("score")) is int
+        and calibration.get("score") >= 9
+        and calibration.get("total") == 10
     )
     gate_mode = "blocking" if blocking_authority else "advisory"
     issues: list[str] = []
@@ -242,9 +244,12 @@ def verify_blind_read(
         if ans.get("want_continue") is False and drop_off_beat is None:
             drop_off_beat = idx
 
-    recall_ok = summary.get("recall_accurate") is not False
-    if summary.get("recall_accurate") is False:
+    recall_val = summary.get("recall_accurate")
+    recall_ok = recall_val is True
+    if recall_val is False:
         issues.append("分段盲读复述不准确（recall_accurate=false，疑似因果倒序或看不懂）")
+    elif recall_val is not True:
+        issues.append("分段盲读未填写复述准确性结论（summary.recall_accurate 须明确为 true 或 false）")
     if not care_targets:
         issues.append("分段盲读全篇无任何关心对象（who_care 全空或为“无”，疑似零冲突废戏）")
     empathy_consistent = len(set(care_targets)) <= max(1, len(care_targets) // 2 + 1) if care_targets else False
@@ -260,6 +265,8 @@ def verify_blind_read(
     debts_paid = summary.get("debts_paid_off")
     if debts_paid is False:
         issues.append("分段盲读显示悬念欠账未兑现（debts_paid_off=false）")
+    elif debts_paid is not True:
+        issues.append("分段盲读未填写欠账兑现结论（summary.debts_paid_off 须明确为 true 或 false）")
 
     if isinstance(blind_read_data.get("audience_state"), list):
         st_res = check_audience_state_table(blind_read_data["audience_state"], content_type=content_type)
@@ -307,6 +314,8 @@ def check_originality(chosen_twist: dict | str, continuations: list[dict | str],
     else:
         c_mech = ""
         c_txt = str(chosen_twist).strip()
+    if not c_mech and not c_txt:
+        raise ValueError("chosen_twist 不能为空")
     c_grams = _text_ngrams(c_txt)
 
     matched_indices: list[int] = []
@@ -627,7 +636,8 @@ def main() -> int:
 
     p_prep = sub.add_parser("prep", help="生成双盲审读预检包")
     p_prep.add_argument("script", help="待审剧本路径 (script.md)")
-    p_prep.add_argument("--mode", choices=["generic", "drama", "microdrama"], default="drama")
+    p_prep.add_argument("--mode", choices=["generic", "drama", "microdrama", "ad", "branded_drama", "mood"], default="drama")
+    p_prep.add_argument("--content-type", choices=["drama", "ad", "branded_drama", "mood"], default=None)
     p_prep.add_argument("--out", help="输出预检包 Markdown 路径；缺省打印到 stdout")
 
     p_ver = sub.add_parser("verify", help="校验审读报告逐句覆盖率与放行状态")
@@ -654,7 +664,8 @@ def main() -> int:
     if args.cmd == "prep":
         sp = pathlib.Path(args.script)
         text = sp.read_text(encoding="utf-8", errors="replace")
-        pack = build_review_pack(text, mode=args.mode, source_name=sp.name)
+        eff_mode = args.content_type or args.mode
+        pack = build_review_pack(text, mode=eff_mode, source_name=sp.name)
         if args.out:
             out_p = pathlib.Path(args.out)
             out_p.parent.mkdir(parents=True, exist_ok=True)

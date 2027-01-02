@@ -87,8 +87,8 @@ def test_exp1_noodle_and_reversed_scripts_blocked_only_when_calibrated():
         "summary": {"recall_accurate": False, "twist_detected": True, "prior_clue_cited": "", "debts_paid_off": False},
     }
 
-    uncal = {"score": 8, "blocking_authority": False}
-    cal = {"score": 9, "blocking_authority": True}
+    uncal = {"score": 8, "total": 10, "blocking_authority": False}
+    cal = {"score": 9, "total": 10, "blocking_authority": True}
 
     # Uncalibrated -> advisory warnings only, NOT blocking
     res_noodle_adv = prep_script_review.verify_blind_read(NOODLE_SCRIPT, blind_bad_noodle, calibration=uncal)

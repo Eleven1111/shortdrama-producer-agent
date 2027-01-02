@@ -412,6 +412,9 @@ def render_ai_disclosure_badge(
         bb = draw.textbbox((0, 0), label, font=font)
         tw, th = bb[2] - bb[0], bb[3] - bb[1]
 
+    if fsize < min_gb_px:
+        import sys as _sys
+        print(f"[WARN] AI disclosure badge font shrunk to {fsize}px (< {min_gb_px}px GB 45438-2025 5% short-side floor) to fit label width", file=_sys.stderr)
     pad_x = max(5, int(round(fsize * 0.55)))
     pad_y = max(3, int(round(fsize * 0.30)))
     bw = tw + pad_x * 2

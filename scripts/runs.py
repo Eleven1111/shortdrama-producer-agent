@@ -526,16 +526,16 @@ def concept_report(rows, *, objective=None, min_sample=1000):
             for d in dlv_rows
         )
         eff_min = max(min_sample, *(r.get("min_sample_size") or 0 for r in batch))
-        views_2s = sum(d["views_2s"] for d in dlv_rows if d.get("views_2s") is not None)
-        views_6s = sum(d["views_6s"] for d in dlv_rows if d.get("views_6s") is not None)
+        v2_rows = [d for d in dlv_rows if d.get("views_2s") is not None and d.get("impressions")]
+        v6_rows = [d for d in dlv_rows if d.get("views_6s") is not None and d.get("impressions")]
         ret2_vals = [d["retention_2s"] for d in dlv_rows if d.get("retention_2s") is not None]
         ret6_vals = [d["retention_6s"] for d in dlv_rows if d.get("retention_6s") is not None]
         lift_vals = [d["brand_lift"] for d in dlv_rows if d.get("brand_lift") is not None]
         cpa_vals = [d["cpa"] for d in dlv_rows if d.get("cpa") is not None]
         bf_vals = [r["brand_first_appear_s"] for r in batch if r.get("brand_first_appear_s") is not None]
 
-        ret2 = (views_2s / impressions) if (views_2s and impressions) else (sum(ret2_vals) / len(ret2_vals) if ret2_vals else None)
-        ret6 = (views_6s / impressions) if (views_6s and impressions) else (sum(ret6_vals) / len(ret6_vals) if ret6_vals else None)
+        ret2 = (sum(d["views_2s"] for d in v2_rows) / sum(d["impressions"] for d in v2_rows)) if v2_rows else (sum(ret2_vals) / len(ret2_vals) if ret2_vals else None)
+        ret6 = (sum(d["views_6s"] for d in v6_rows) / sum(d["impressions"] for d in v6_rows)) if v6_rows else (sum(ret6_vals) / len(ret6_vals) if ret6_vals else None)
         cpa = (spend / conversions) if (spend > 0 and conversions > 0) else (sum(cpa_vals) / len(cpa_vals) if cpa_vals else None)
         conv_rate = (conversions / impressions) if impressions > 0 else None
         share_rate = (shares / impressions) if impressions > 0 else None

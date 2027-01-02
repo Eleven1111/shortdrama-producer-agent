@@ -332,7 +332,7 @@ def _segments_from_inputs(
             if explicit_flag is False:
                 continue
             is_declared = bool(explicit_flag)
-            is_ad_role = role in _AD_HOLD_ROLES
+            is_ad_role = content_type in {"ad", "branded_drama"} and role in _AD_HOLD_ROLES
             seg_dur = float(s.get("duration_s", float(s["end_s"]) - float(s["start_s"])))
             is_ad_tail = (
                 content_type in {"ad", "branded_drama"}
@@ -699,7 +699,7 @@ def generate_audit_pack(
 - continuity 核对同一时空回切时的站位、姿态和物件归属。逐条 state_序号 回看对应片段，逐帧查交互和数值变化。expected 是声明，须对照画面、台词和字卡。
 - sound 复听终版混音，逐条 native_序号 单听 cut_review.native_audio 的 file 再听同位置混音，检查残留语音、串音与重复拟音。识别无结果也要听。
 - lips_N 在对应角色窗口核对发音、停顿、微笑、遮挡与跟踪身份，记录 MM:SS 和具体观察。相对漂移为正表示声音滞后。dialogue_sync 逐条复核配音样本与字幕、可见口型。偏差只度量配音与排程，inconclusive 必须人工复听。picture 检查构图、遮挡和画面缺陷。
-- **效果终审项**：剧情/品牌短剧必填 `story_causal_recall`（因果复述）、`story_dropoff`（想停位置与原因）、`story_payoff`（欠账兑现）；广告必填 `ad_brand_attribution`（遮尾品牌归因）、`ad_claim_visual_proof`（主张视觉实证）；氛围片必填 `mood_experience`（观看体验）。禁用“看着还行”等敷衍评语。
+- **效果终审项**：剧情必填 `story_causal_recall`（因果复述）、`story_dropoff`（想停位置与原因）、`story_payoff`（欠账兑现）；品牌短剧另须填 `ad_brand_attribution`（品牌归因）；广告必填 `ad_brand_attribution`（遮尾品牌归因）、`ad_claim_visual_proof`（主张视觉实证）；氛围片必填 `mood_experience`（观看体验）。禁用“看着还行”等敷衍评语。
 - 无法确认时保留 PENDING。CRITICAL 必须修复后重跑。只有独立审片完成才填写 independent_auditor=true。核实 teardown 中 active_gpu_sessions 和 active_autopilot_jobs 的实数。
 
 ## 裁决输出格式（写入 `audit_verdict.json`）

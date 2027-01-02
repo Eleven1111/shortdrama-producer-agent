@@ -411,16 +411,21 @@ def check_concept_matrix(matrix: dict) -> dict:
     variant_count = 0
     body_keys_by_concept: dict[str, dict[str, int]] = {}
     if isinstance(variants, list) and variants:
-        variant_count = len(variants)
-        for v in variants:
+        variant_count = 0
+        for vi, v in enumerate(variants):
             if not isinstance(v, dict):
+                errors.append(f"variants[{vi}] 必须为对象")
                 continue
             vcid = str(v.get("concept_id") or "").strip()
-            if not vcid:
-                continue
             h_lbl = str(v.get("hook") or v.get("hook_type") or v.get("opening") or "").strip()
-            if h_lbl:
-                hooks_by_concept.setdefault(vcid, []).append(h_lbl)
+            if not vcid or vcid not in seen_ids:
+                errors.append(f"variants[{vi}] 缺少有效 concept_id（须匹配 concepts 中的 id）")
+                continue
+            if not h_lbl:
+                errors.append(f"variants[{vi}] 缺少 hook/hook_type/opening 描述")
+                continue
+            variant_count += 1
+            hooks_by_concept.setdefault(vcid, []).append(h_lbl)
             bkey = str(v.get("body_cache_key") or "").strip()
             shared = v.get("shared_body_shots")
             if bkey:

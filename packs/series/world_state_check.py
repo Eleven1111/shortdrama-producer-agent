@@ -132,7 +132,7 @@ def _audit_outline_lines(lines: list[str], monetization: str) -> dict:
     first10_pay = sum(1 for ln in first10 if "💰" in ln)
 
     reference_notes: list[str] = []
-    if total >= 10:
+    if total >= 10 and monetization != "free_ad":
         fire_ratio = fire / total
         pay_ratio = pay / total
         if not (0.25 <= fire_ratio <= 0.35):
@@ -433,7 +433,7 @@ def validate_world_state(state: dict, *, outline_text: str | None = None) -> dic
     debts = state.get("suspense_debts")
     is_finale = (
         bool(meta.get("is_finale"))
-        or (isinstance(current_ep, int) and isinstance(target_episodes, int) and current_ep >= target_episodes)
+        or (type(current_ep) is int and type(target_episodes) is int and current_ep >= target_episodes)
         or (isinstance(ep_plan, list) and any(isinstance(e, dict) and e.get("is_finale") is True and e.get("ep") == current_ep for e in ep_plan))
     )
     if isinstance(debts, list):

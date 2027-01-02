@@ -55,6 +55,8 @@ def required_checks(probes):
     ctype = str(probes.get("content_type") or "drama").strip().lower()
     if ctype == "ad":
         keys.extend(["ad_brand_attribution", "ad_claim_visual_proof"])
+    elif ctype == "branded_drama":
+        keys.extend(["story_causal_recall", "story_dropoff", "story_payoff", "ad_brand_attribution"])
     elif ctype == "mood":
         keys.append("mood_experience")
     else:
