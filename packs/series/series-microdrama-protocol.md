@@ -1,7 +1,8 @@
 # 连载短剧与商业微短剧全链路工业协议（Series & Vertical Microdrama Protocol）
 
 > **适用范围**：60–100 集竖屏商业微短剧（`9:16`，单集 60–120s）或需跨集追踪伏笔与状态的中长篇精品短剧。单镜氛围片与 ≤30s 段子跳过本卡。
-> **核心原则**：**解耦式分层生成（DSR）+ 逆向叙事依赖树（BNDT）+ 五维状态账本（World-State）**——严禁端到端一句话直出多集剧本，从工程上封堵“套路重复、长程失忆、反派漂白、台词悬浮、镜头脱节”五大失效模态。
+> **核心原则**：**解耦式分层生成（DSR）+ 逆向叙事依赖树（BNDT）+ 双账本（`chekhov_props` 道具账 + `suspense_debts` 悬念欠账表）**——严禁端到端一句话直出多集剧本，从工程上封堵“套路重复、长程失忆、反派漂白、台词悬浮、镜头脱节”五大失效模态。
+> **方法论出处与适用边界**：DSR 分步剧本生成思路参考预印本 [arXiv:2510.23163](https://arxiv.org/abs/2510.23163)；BNDT 逆向依赖与套路反熵减思路参考 DraMaze 预印本 [arXiv:2610.32002](https://arxiv.org/abs/2610.32002)。两者均属前沿预印本参考，用作工程防线而非绝对定律，具体效果须以项目观众反馈与留存数据为准。
 
 ---
 
@@ -14,7 +15,7 @@
   "project_meta": {
     "title": "",
     "format": "vertical_microdrama_9x16",
-    "monetization": "paid_paywall",
+    "monetization": "free_ad",
     "target_episodes": 60,
     "language_market": "zh-CN",
     "current_stage": "stage_0"
@@ -46,6 +47,9 @@
   "used_twist_mechanisms": [
     {"ep": 1, "mechanism": "physical_sabotage", "summary": "借打翻红酒顺势扫飞毒茶"}
   ],
+  "suspense_debts": [
+    {"debt_id": "D1", "question": "谁在茶里动了手脚", "opened_ep": 1, "paid_ep": 3, "status": "paid"}
+  ],
   "episode_plan": [
     {
       "ep": 1,
@@ -61,7 +65,10 @@
   ]
 }
 ```
-> `episode_plan` 为可选逐集结构化表，`packs/series/world_state_check.py` 会自动拦截**连续 3 集同类 `cliffhanger_type`**、**`value_turn` 首尾不变废戏（Nonevent）**、**连续 3 集 `turning_driver` 为 `revelation`**，并对**付费卡点集未停在爆前一拍（`stops_before_payoff: false`）**及 **`value_tier`（`positive` / `contrary` / `contradictory` / `negation`）连续 4 集停滞或两极乒乓**给出预警（新字段完全向后兼容，缺省不报错）。
+> **双账本与反伪标签门禁**：
+> - `project_meta.monetization` **必填四选一**（`free_ad` 免费广告 / `paid_paywall` 付费墙 / `membership` 会员 / `branded_custom` 品牌定制），不再默认付费墙；各模式输出对应 `monetization_profile` 指标集。
+> - `suspense_debts`（可选悬念欠账表）：记录每条悬念的 `debt_id`、`question`、`opened_ep`、`paid_ep`、`status`（`open`/`paid`/`abandoned`）。连续 3 集新开悬念却零兑现会触发预警，完结前（`current_ep >= target_episodes` 或 `is_finale: true`）仍有 `open` 欠账直接报错阻断。
+> - `episode_plan` 与 `used_twist_mechanisms` 除校验标签外，还检测连续 3 集文本高度雷同（防换标签伪造反转多样性），并拦截**连续 3 集同类 `cliffhanger_type`**、**`value_turn` 首尾不变废戏（Nonevent）**、**连续 3 集 `turning_driver` 为 `revelation`**，对付费模式卡点集未停在爆前一拍及 `value_tier` 停滞/两极乒乓给出预警。
 
 **跨集上下文三段式装配纪律（替代盲目 Dense RAG，防止第 20 集后套路熵减）**：
 1. **固定长前缀（A 段）**：顶层剧作宪法 + 剧集圣经 + 角色声线表 + 当前批次 BNDT 未来伏笔依赖清单；
@@ -100,10 +107,12 @@
    - **批次四（Ep 37–48）**：伪盟友背叛、**80% 灵魂黑夜最低谷（Ep 48）**；
    - **批次五（Ep 49–60）**：次线先收、终极对决、**96% 终极伏笔回收与新平衡（Ep 58–60）**。
    - **丹·哈蒙代价闭环（Find → Take）**：每个 12 集批次在主角获得阶段胜利（Find）后，必须支付真实代价（Take），杜绝零代价爽文流水账。
-3. **商业卡点配比与套路反熵减审计**：
-   - **付费解锁模式**：关键爆点集（`🔥`）占全季 **25%–35%**，付费/高危留存卡点集（`💰`）占 **10%–15%**，且**前 10 集必须密集埋入 ≥3 个 `🔥` 与 ≥2 个 `💰`**；
-   - **免费广告模式（红果等）**：硬性充值墙转为防滑走连看卡点，可适度弱化极端打脸、增加现实主义生活流情感共鸣，但仍严禁单集全程压抑无回报；
-   - **机制变异红线（DraMaze Anti-Entropy）**：逐集标注唯一核心推进机制标签，**严禁连续 3 集使用同类破局机制**（如连续靠偷听/监控曝光），命中即强制变异为物理博弈、心理离间、规则反噬或资源断供。
+3. **商业模式分流与参考比例（不再硬告警）**：
+   - **免费广告模式（`free_ad`）**：主看连看留存、单集完播、追更率，**不触发任何付费卡点告警或提示**；
+   - **付费解锁模式（`paid_paywall`）**：主看首卡转化率、付费留存、追更率；业界常见的 `🔥` 25%–35%、`💰` 10%–15%、前 10 集 ≥3 `🔥` 且 ≥2 `💰` **仅作为 `metrics.reference_notes` 经验参考值，不作硬告警或阻断**；
+   - **会员模式（`membership`）**：主看会员首集转化、中段续看留存、完结率；
+   - **品牌定制模式（`branded_custom`）**：主看续看率、品牌归因、品牌搜索，并须联动 `packs/ad-creative/ad-creative-protocol.md` 声明品牌剧情功能（`brand_role`）；
+   - **机制变异与反伪标签红线（DraMaze Anti-Entropy）**：逐集标注唯一核心推进机制标签，**严禁连续 3 集使用同类破局机制或高度雷同的实质事件描述**（换标签复用同剧情同样拦截），命中即强制变异为物理博弈、心理离间、规则反噬或资源断供。
 
 ---
 

@@ -137,7 +137,7 @@ def test_world_state_catches_three_consecutive_twist_mechanisms():
 
 def test_world_state_outline_matrix_audit():
     st = _base_world_state()
-    # 10 episodes: 3 🔥 (30%) and 2 💰 (20% > 15% triggers warn; 1 💰 in first 10 triggers density warn)
+    # 10 episodes: 3 🔥 (30%) and 1 💰 (10%): ratios live in metrics.reference_notes (no paywall warning)
     outline = "\n".join(
         [
             "第1集《毒茶》| 🔥 | 破局",
@@ -154,7 +154,15 @@ def test_world_state_outline_matrix_audit():
     )
     res = world_state_check.validate_world_state(st, outline_text=outline)
     assert res["errors"] == []
-    assert any("前 10 集商业密度不足" in w for w in res["warnings"])
+    assert not any("前 10 集商业密度不足" in w for w in res["warnings"])
+    assert any("参考值" in n for n in res["metrics"]["reference_notes"])
+
+    st_free = _base_world_state()
+    st_free["project_meta"]["monetization"] = "free_ad"
+    res_free = world_state_check.validate_world_state(st_free, outline_text=outline)
+    assert res_free["errors"] == []
+    assert res_free["warnings"] == []
+    assert res_free["metrics"]["reference_notes"] == []
 
 
 def test_cli_smoke_exit_codes(tmp_path: pathlib.Path):

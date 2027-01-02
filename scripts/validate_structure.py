@@ -38,6 +38,8 @@ REQUIRED_PHRASES = {
         (r'references/dialects/minimax-h3\.md', 'MiniMax H3 方言卡'),
         (r'references/dialects/other-models\.md', '跨模型方言卡'),
         (r'scripts/preflight\.py', '三阶段前置与交付放行门禁'),
+        (r'scripts/compliance_check\.py', '广告宣称、AI标识与海外投放合规检查器'),
+        (r'scripts/review_lab\.py', '盲读校准与放行权检定工具'),
         (r'scripts/prep_script_review\.py', 'Stage 2 双盲剧本审读预检与覆盖校验器'),
         (r'scripts/animatic\.py', '零视频 GPU 动态分镜预演器'),
         (r'scripts/assemble\.py', '电影级本地母带合成器'),
@@ -51,6 +53,8 @@ REQUIRED_PHRASES = {
         (r'scripts/script_lint\.py', '剧本去AI味与解说腔检查器'),
         (r'scripts/voice_cast_check\.py', '多角色一角一音色确定性门禁'),
         (r'scripts/cut_audit_frames\.py', '两段式精准 Seek 切点审片工具'),
+        (r'packs/ad-creative/ad-creative-protocol\.md', '商业广告与品牌短剧按需包'),
+        (r'packs/ad-creative/ad_gate\.py', '广告简报、三道检验与概念矩阵校验器'),
         (r'packs/series/series-microdrama-protocol\.md', '连载微短剧按需包'),
         (r'packs/series/world_state_check\.py', '五维世界状态账本与BNDT校验器'),
         (r'packs/hk-craft/craft_hk_dramaturgy\.md', '港式戏剧动力学按需包'),
@@ -237,10 +241,13 @@ def check_behavior_cases(errors: list[str]) -> None:
     if len(cases) < 12:
         errors.append(f'行为规格用例不足 12 条（当前 {len(cases)}）')
     import flow_batch
+    import review_lab
     import script_lint
     import runs
-    if len(runs.cases()) != 10:
-        errors.append("十题基线缺失")
+    if len(runs.cases()) != 20 or len(runs.cases(suite="core")) != 10:
+        errors.append("二十题基线缺失（期望 all=20, core=10）")
+    if len(review_lab.load_story_calibration_pairs()) != 10:
+        errors.append("故事盲读 10 对校准样本缺失")
     if not any(f["severity"] == "ERROR" for f in flow_batch.scan_safety_words("no gore")):
         errors.append("否定式高风险词未检出")
     sample = script_lint.lint_script("小林：你心里明白，那笔钱是谁拿的。")

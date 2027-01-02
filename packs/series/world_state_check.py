@@ -13,7 +13,7 @@
   5. 可选全季商业卡点矩阵审计（--outline 或 JSON 内 season_outline）：核查 🔥(25–35%) / 💰(10–15%) 及前 10 集密度
 """
 from __future__ import annotations
-import argparse, json, pathlib, re, sys
+import argparse, difflib, json, pathlib, re, sys
 
 REQUIRED_KEYS = (
     "project_meta",
@@ -22,9 +22,19 @@ REQUIRED_KEYS = (
     "chekhov_props",
     "used_twist_mechanisms",
 )
+VALID_MONETIZATION = ("free_ad", "paid_paywall", "membership", "branded_custom")
+VALID_DEBT_STATUS = {"open", "paid", "abandoned"}
+MONETIZATION_PROFILES = {
+    "free_ad": {"paywall_applicable": False, "primary_metrics": ["连看留存", "单集完播", "追更率"]},
+    "paid_paywall": {"paywall_applicable": True, "primary_metrics": ["首卡转化率", "付费留存", "追更率"]},
+    "membership": {"paywall_applicable": False, "primary_metrics": ["会员首集转化", "中段续看留存", "完结率"]},
+    "branded_custom": {"paywall_applicable": False, "primary_metrics": ["续看率", "品牌归因", "品牌搜索"]},
+}
 VALID_PROP_STATUS = {"planted", "triggered", "destroyed"}
 DESTROYED_QUALIFIER_RE = re.compile(r"(?:已毁|已损毁|已消耗|破损|失效|destroyed|consumed|broken)", re.I)
 STR_MECH_TAG_RE = re.compile(r"\[([^\]]{1,40})\]")
+EP_PREFIX_RE = re.compile(r"^(?:ep\.?\s*\d+|第\s*\d+\s*集)\s*[:：\-|]?\s*", re.I)
+NORM_STRIP_RE = re.compile(r"[\s，。、；：,.!！?？\"'“”‘’()（）\[\]【】\-_/|·•\d]+")
 VALUE_TURN_SPLIT_RE = re.compile(r"\s*(?:->|→)\s*")
 TURNING_DRIVER_ALIASES = {
     "action": "action",
@@ -86,32 +96,57 @@ def _extract_mechanism_key(item: object) -> str:
     return s.strip().lower()[:24]
 
 
-def _audit_outline_lines(lines: list[str], monetization: str, warnings: list[str]) -> dict:
+def _norm_content_text(raw: object) -> str:
+    s = str(raw or "").strip()
+    s = STR_MECH_TAG_RE.sub("", s)
+    s = EP_PREFIX_RE.sub("", s)
+    return NORM_STRIP_RE.sub("", s.lower())
+
+
+def _content_similarity(a: str, b: str) -> tuple[float, float]:
+    """Return (2-gram Jaccard, SequenceMatcher ratio) on normalized text."""
+    na, nb = _norm_content_text(a), _norm_content_text(b)
+    if len(na) < 3 or len(nb) < 3:
+        return 0.0, 0.0
+    bg_a = {na[i:i + 2] for i in range(len(na) - 1)}
+    bg_b = {nb[i:i + 2] for i in range(len(nb) - 1)}
+    jac = len(bg_a & bg_b) / len(bg_a | bg_b) if (bg_a or bg_b) else 0.0
+    seq = difflib.SequenceMatcher(None, na, nb).ratio()
+    return jac, seq
+
+
+def _is_near_dup(a: str, b: str) -> bool:
+    jac, seq = _content_similarity(a, b)
+    return jac >= 0.70 or seq >= 0.78
+
+
+def _audit_outline_lines(lines: list[str], monetization: str) -> dict:
     ep_lines = [ln for ln in lines if re.search(r"(?:第\s*\d+\s*集|\bEp\.?\s*\d+\b)", ln, re.I)]
     total = len(ep_lines)
     if total == 0:
-        return {"episodes_counted": 0}
+        return {"episodes_counted": 0, "reference_notes": []}
     fire = sum(1 for ln in ep_lines if "🔥" in ln)
     pay = sum(1 for ln in ep_lines if "💰" in ln)
     first10 = ep_lines[:10]
     first10_fire = sum(1 for ln in first10 if "🔥" in ln)
     first10_pay = sum(1 for ln in first10 if "💰" in ln)
 
-    fire_ratio = fire / total
-    pay_ratio = pay / total
+    reference_notes: list[str] = []
     if total >= 10:
+        fire_ratio = fire / total
+        pay_ratio = pay / total
         if not (0.25 <= fire_ratio <= 0.35):
-            warnings.append(
-                f"全季爆点集 🔥 占比 {fire}/{total}（{fire_ratio:.1%}），偏离建议区间 25%–35%"
+            reference_notes.append(
+                f"参考值：全季爆点集 🔥 占比 {fire}/{total}（{fire_ratio:.1%}），行业经验参考区间 25%–35%（不作硬阻断）"
             )
         if monetization == "paid_paywall":
             if not (0.10 <= pay_ratio <= 0.15):
-                warnings.append(
-                    f"付费模式卡点集 💰 占比 {pay}/{total}（{pay_ratio:.1%}），偏离建议区间 10%–15%"
+                reference_notes.append(
+                    f"参考值：付费模式卡点集 💰 占比 {pay}/{total}（{pay_ratio:.1%}），经验参考区间 10%–15%（不作硬阻断）"
                 )
             if first10_fire < 3 or first10_pay < 2:
-                warnings.append(
-                    f"前 10 集商业密度不足（当前 🔥={first10_fire}, 💰={first10_pay}；付费模式建议 ≥3 🔥 且 ≥2 💰）"
+                reference_notes.append(
+                    f"参考值：付费模式前 10 集当前 🔥={first10_fire}, 💰={first10_pay}（经验参考 ≥3 🔥 且 ≥2 💰，不作硬阻断）"
                 )
     return {
         "episodes_counted": total,
@@ -119,6 +154,7 @@ def _audit_outline_lines(lines: list[str], monetization: str, warnings: list[str
         "pay_count": pay,
         "first10_fire": first10_fire,
         "first10_pay": first10_pay,
+        "reference_notes": reference_notes,
     }
 
 
@@ -135,7 +171,19 @@ def validate_world_state(state: dict, *, outline_text: str | None = None) -> dic
 
     meta = state.get("project_meta") if isinstance(state.get("project_meta"), dict) else {}
     current_ep = meta.get("current_ep")
-    monetization = str(meta.get("monetization") or "paid_paywall")
+    target_episodes = meta.get("target_episodes")
+    monetization = str(meta.get("monetization") or "").strip()
+    monetization_profile = None
+    if "project_meta" in state:
+        if not monetization or monetization not in VALID_MONETIZATION:
+            errors.append(
+                f"project_meta.monetization 必填且须四选一（{', '.join(VALID_MONETIZATION)}），当前={monetization!r}"
+            )
+        else:
+            monetization_profile = dict(MONETIZATION_PROFILES[monetization], mode=monetization)
+            if monetization == "branded_custom":
+                if not (str(meta.get("brand") or "").strip() or str(meta.get("brand_role") or "").strip()):
+                    warnings.append("品牌定制模式（branded_custom）建议在 project_meta 中声明 brand 与 brand_role")
 
     # 1. Timeline clock
     clock = state.get("timeline_clock")
@@ -205,18 +253,31 @@ def validate_world_state(state: dict, *, outline_text: str | None = None) -> dic
                             f"已毁道具复现矛盾：道具 `{pid}`（{pname}）状态为 destroyed，但角色 `{cid}` 资源中仍持有 `{res}`"
                         )
 
-    # 4. DraMaze anti-entropy: 3 consecutive identical twist mechanisms
+    # 4. DraMaze anti-entropy: 3 consecutive identical twist mechanisms or near-identical content (anti-label-faking)
     mechs = state.get("used_twist_mechanisms")
     mech_keys: list[str] = []
+    mech_texts: list[str] = []
     if isinstance(mechs, list):
         for item in mechs:
             mech_keys.append(_extract_mechanism_key(item))
+            if isinstance(item, dict):
+                mech_texts.append(str(item.get("summary") or item.get("event") or ""))
+            else:
+                mech_texts.append(str(item or ""))
         for i in range(len(mech_keys) - 2):
             k0, k1, k2 = mech_keys[i], mech_keys[i + 1], mech_keys[i + 2]
             if k0 and k0 == k1 == k2:
                 errors.append(
                     f"命中 DraMaze 套路熵减红线：used_twist_mechanisms 第 {i + 1}–{i + 3} 项连续 3 集复用同类机制 `{k0}`"
                     " —— 必须实施机制变异（替换为物理博弈/心理离间/规则反噬/资源断供）"
+                )
+                break
+        for i in range(len(mech_texts) - 2):
+            t0, t1, t2 = mech_texts[i], mech_texts[i + 1], mech_texts[i + 2]
+            if _is_near_dup(t0, t1) and _is_near_dup(t1, t2) and _is_near_dup(t0, t2):
+                errors.append(
+                    f"疑似换标签伪造反转多样性：used_twist_mechanisms 第 {i + 1}–{i + 3} 项实质内容高度雷同"
+                    "（即使标签不同也视为重复剧情）"
                 )
                 break
 
@@ -231,17 +292,23 @@ def validate_world_state(state: dict, *, outline_text: str | None = None) -> dic
         hook_types: list[str] = []
         turning_drivers: list[str | None] = []
         value_tiers: list[str | None] = []
+        ep_texts: list[str] = []
+        is_finale_from_plan = False
         for idx, ep in enumerate(ep_plan):
             if not isinstance(ep, dict):
                 errors.append(f"episode_plan[{idx}] 必须为对象")
                 hook_types.append("")
                 turning_drivers.append(None)
                 value_tiers.append(None)
+                ep_texts.append("")
                 continue
             ep_num = ep.get("ep", idx + 1)
+            if ep.get("is_finale") is True and ep_num == current_ep:
+                is_finale_from_plan = True
+            ep_texts.append(str(ep.get("event") or ep.get("summary") or ep.get("synopsis") or ""))
             htype = str(ep.get("cliffhanger_type") or "").strip().lower()
             hook_types.append(htype)
-            if ep.get("is_paywall") and ep.get("stops_before_payoff") is False:
+            if monetization == "paid_paywall" and ep.get("is_paywall") and ep.get("stops_before_payoff") is False:
                 warnings.append(
                     f"付费卡点集 Ep {ep_num} 未停在爆前一拍（stops_before_payoff=false）—— 卡点集必须早切 2 秒留悬念"
                 )
@@ -288,6 +355,15 @@ def validate_world_state(state: dict, *, outline_text: str | None = None) -> dic
                     value_tiers.append(norm_tier)
             else:
                 value_tiers.append(None)
+
+        for i in range(len(ep_texts) - 2):
+            e0, e1, e2 = ep_texts[i], ep_texts[i + 1], ep_texts[i + 2]
+            if _is_near_dup(e0, e1) and _is_near_dup(e1, e2) and _is_near_dup(e0, e2):
+                errors.append(
+                    f"疑似换标签复用重复剧情：episode_plan 第 {i + 1}–{i + 3} 集事件内容高度雷同"
+                    "（即使标签不同也视为重复剧情）"
+                )
+                break
 
         for i in range(len(hook_types) - 2):
             h0, h1, h2 = hook_types[i], hook_types[i + 1], hook_types[i + 2]
@@ -352,13 +428,83 @@ def validate_world_state(state: dict, *, outline_text: str | None = None) -> dic
                     f"集尾未满足高点截断（Cliffhanger Gate）：场 `{sid}` 标记为集尾但 incomplete_action=false"
                 )
 
-    # 7. Optional outline matrix audit
-    outline_metrics: dict = {}
+    # 6.5. Optional dual-ledger: suspense_debts (open / paid / abandoned)
+    debt_stats = {"total": 0, "open": 0, "paid": 0, "abandoned": 0}
+    debts = state.get("suspense_debts")
+    is_finale = (
+        bool(meta.get("is_finale"))
+        or (isinstance(current_ep, int) and isinstance(target_episodes, int) and current_ep >= target_episodes)
+        or (isinstance(ep_plan, list) and any(isinstance(e, dict) and e.get("is_finale") is True and e.get("ep") == current_ep for e in ep_plan))
+    )
+    if isinstance(debts, list):
+        seen_debt_ids: set[str] = set()
+        opened_by_ep: dict[int, int] = {}
+        paid_by_ep: dict[int, int] = {}
+        open_debts: list[str] = []
+        for idx, d in enumerate(debts):
+            if not isinstance(d, dict):
+                errors.append(f"suspense_debts[{idx}] 必须为对象")
+                continue
+            debt_stats["total"] += 1
+            did = str(d.get("debt_id") or "").strip()
+            if not did:
+                errors.append(f"suspense_debts[{idx}] 缺少 debt_id")
+                did = f"D#{idx}"
+            elif did in seen_debt_ids:
+                errors.append(f"悬念欠账 debt_id 重复: `{did}`")
+            seen_debt_ids.add(did)
+
+            if not str(d.get("question") or "").strip():
+                errors.append(f"悬念欠账 `{did}` 缺少 question 描述")
+
+            opened_ep = d.get("opened_ep")
+            if type(opened_ep) is not int or opened_ep < 1:
+                errors.append(f"悬念欠账 `{did}` opened_ep={opened_ep!r} 非法（必须为正整数）")
+            else:
+                opened_by_ep[opened_ep] = opened_by_ep.get(opened_ep, 0) + 1
+
+            status = str(d.get("status") or "").strip().lower()
+            if status not in VALID_DEBT_STATUS:
+                errors.append(f"悬念欠账 `{did}` status=`{status}` 非法（允许：{sorted(VALID_DEBT_STATUS)}）")
+            else:
+                debt_stats[status] += 1
+                if status == "open":
+                    open_debts.append(did)
+                elif status == "paid":
+                    paid_ep = d.get("paid_ep")
+                    if type(paid_ep) is not int:
+                        errors.append(f"悬念欠账 `{did}` 标记为 paid 但缺少合法整数 paid_ep")
+                    elif type(opened_ep) is int and paid_ep < opened_ep:
+                        errors.append(f"悬念欠账时间悖论：`{did}` paid_ep={paid_ep} 早于 opened_ep={opened_ep}")
+                    else:
+                        paid_by_ep[paid_ep] = paid_by_ep.get(paid_ep, 0) + 1
+
+        all_eps = sorted(set(opened_by_ep) | set(paid_by_ep))
+        if all_eps:
+            streak = 0
+            for ep_num in range(all_eps[0], all_eps[-1] + 1):
+                if opened_by_ep.get(ep_num, 0) > 0 and paid_by_ep.get(ep_num, 0) == 0:
+                    streak += 1
+                    if streak == 3:
+                        warnings.append(
+                            f"悬念欠账只借不还预警：截至 Ep {ep_num} 连续 3 集新开悬念但未兑现任何旧账"
+                        )
+                        break
+                elif paid_by_ep.get(ep_num, 0) > 0:
+                    streak = 0
+
+        if is_finale and open_debts:
+            errors.append(
+                f"完结前悬念欠账未清零：仍有 {len(open_debts)} 条 open 欠账未回收（{', '.join(open_debts)}）"
+            )
+
+    # 7. Optional outline matrix audit (ratios demoted to reference_notes, zero paywall alerts on free_ad)
+    outline_metrics: dict = {"reference_notes": []}
     if outline_text:
-        outline_metrics = _audit_outline_lines(outline_text.splitlines(), monetization, warnings)
+        outline_metrics = _audit_outline_lines(outline_text.splitlines(), monetization)
     elif isinstance(state.get("season_outline"), list):
         outline_metrics = _audit_outline_lines(
-            [str(x) for x in state["season_outline"]], monetization, warnings
+            [str(x) for x in state["season_outline"]], monetization
         )
 
     return {
@@ -373,6 +519,8 @@ def validate_world_state(state: dict, *, outline_text: str | None = None) -> dic
             "turning_drivers_logged": turning_drivers_logged,
             "value_tiers_logged": value_tiers_logged,
             "dramatic_ledger_scenes": dramatic_scenes,
+            "monetization_profile": monetization_profile,
+            "suspense_debts": debt_stats,
             **outline_metrics,
         },
     }
