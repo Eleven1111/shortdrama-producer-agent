@@ -12,8 +12,10 @@ import tempfile
 import unicodedata
 
 if __package__:
+    from . import common_io
     from .prompt_compiler import ref_id, resolve_refs
 else:
+    import common_io
     from prompt_compiler import ref_id, resolve_refs
 
 
@@ -38,6 +40,8 @@ def _speech(video, start, duration, expected):
     model = Path(os.getenv("SDP_WHISPER_MODEL", "~/.cache/whisper.cpp/ggml-tiny.bin")).expanduser()
     if not model.is_file():
         return _unknown("missing local whisper model")
+    if not shutil.which("whisper-cli"):
+        return _unknown("missing whisper-cli")
     with tempfile.TemporaryDirectory() as tmp:
         wav = Path(tmp) / "mix.wav"
         subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-ss", str(start), "-i", str(video),
@@ -117,10 +121,10 @@ def _ocr(cv, frame, expected):
                                     text=True, timeout=10).stdout.splitlines()
                      if shutil.which("tesseract") else [])
         if "chi_sim" not in languages:
-            if sys.platform != "darwin" or not shutil.which("swift"):
+            if sys.platform != "darwin" or not (shutil.which("swiftc") or shutil.which("swift")):
                 return _unknown("missing chi_sim OCR data")
             engine, lang = "Vision", "zh-Hans+en-US"
-            command = ["swift", str(Path(__file__).with_name("vision_ocr.swift"))]
+            command = common_io.compile_swift_tool(Path(__file__).with_name("vision_ocr.swift"))
     result = subprocess.run(command, input=png.tobytes(), capture_output=True, check=True,
                             timeout=120 if engine == "Vision" else 15)
     text = result.stdout.decode().strip()
@@ -130,28 +134,24 @@ def _ocr(cv, frame, expected):
             "unmatched": [e for e in expected if _normalize(e) not in _normalize(text)]}
 
 
-def _visuals(cv, video, row, shot, assets, base, contract):
-    cap = cv.VideoCapture(str(video))
-    try:
-        frames = []
-        times = []
-        for fraction in (.1, .3, .5, .7, .9):
-            t = row["start_s"] + fraction * row["duration_s"]
-            if not cap.set(cv.CAP_PROP_POS_MSEC, t * 1000):
-                return
-            ok, frame = cap.read()
-            if not ok:
-                return
-            frames.append(cv.cvtColor(frame, cv.COLOR_BGR2GRAY))
-            times.append(round(t, 4))
-        row["sample_targets_s"] = times
-        roi = (shot.get("post") or {}).get("motion_roi", [0, 0, 1, 1])
-        row["motion"] = _motion(cv, frames, roi)
-        expected = [str(v) for v in (contract.get("overlay") or {}).values()]
-        row["ocr"] = _probe(_ocr, cv, frames[2], expected)
-        row["face"] = _face(cv, frames[2], shot.get("refs") or [], assets, base)
-    finally:
-        cap.release()
+def _visuals(cv, cap, row, shot, assets, base, contract):
+    frames = []
+    times = []
+    for fraction in (.1, .3, .5, .7, .9):
+        t = row["start_s"] + fraction * row["duration_s"]
+        if not cap.set(cv.CAP_PROP_POS_MSEC, t * 1000):
+            return
+        ok, frame = cap.read()
+        if not ok:
+            return
+        frames.append(cv.cvtColor(frame, cv.COLOR_BGR2GRAY))
+        times.append(round(t, 4))
+    row["sample_targets_s"] = times
+    roi = (shot.get("post") or {}).get("motion_roi", [0, 0, 1, 1])
+    row["motion"] = _motion(cv, frames, roi)
+    expected = [str(v) for v in (contract.get("overlay") or {}).values()]
+    row["ocr"] = _probe(_ocr, cv, frames[2], expected)
+    row["face"] = _face(cv, frames[2], shot.get("refs") or [], assets, base)
 
 
 def measure(video_path, manifest, segments, manifest_dir):
@@ -160,28 +160,50 @@ def measure(video_path, manifest, segments, manifest_dir):
     shots = {s["id"]: s for s in manifest.get("shots", [])}
     timeline = manifest.get("timeline") or []
     rows = []
-    for index, seg in enumerate(segments):
-        start = seg.get("start_s", 0)
-        row = {"index": seg.get("index", index), "id": seg.get("id"), "start_s": start,
-               "duration_s": seg.get("duration_s", seg.get("end_s", start) - start)}
-        rows.append(row)
-        shot = shots.get(row["id"], seg)
-        entry = timeline[row["index"]] if row["index"] < len(timeline) else {}
-        contract = entry.get("continuity", (shot.get("post") or {}).get("continuity")) or {}
-        expected = " ".join(str(d.get("text") or "") for d in shot.get("dialogue") or [])
-        if row["duration_s"] <= 0:
-            for key in ("speech", "motion", "ocr", "face"):
-                row[key] = _unknown("missing time window")
-            continue
-        row["speech"] = _probe(_speech, video, row["start_s"], row["duration_s"], expected)
-        for key in ("motion", "ocr", "face"):
-            row[key] = _unknown("OpenCV or frame unavailable")
-        try:
-            import cv2 as cv
-        except (ImportError, OSError):
-            continue
-        try:
-            _visuals(cv, video, row, shot, manifest.get("assets") or {}, manifest_dir, contract)
-        except (cv.error, OSError, AttributeError, ValueError):
-            continue
+    cv = None
+    cap = None
+    has_positive_window = any(
+        seg.get("duration_s", seg.get("end_s", seg.get("start_s", 0)) - seg.get("start_s", 0)) > 0
+        for seg in segments
+    )
+    try:
+        if has_positive_window:
+            try:
+                import cv2 as cv_mod
+                cv = cv_mod
+            except (ImportError, OSError):
+                cv = None
+            if cv is not None:
+                try:
+                    opened = cv.VideoCapture(str(video))
+                    cap = opened if (not hasattr(opened, "isOpened") or opened.isOpened()) else None
+                    if cap is None and hasattr(opened, "release"):
+                        opened.release()
+                except (cv.error, OSError, AttributeError, ValueError):
+                    cap = None
+        for index, seg in enumerate(segments):
+            start = seg.get("start_s", 0)
+            row = {"index": seg.get("index", index), "id": seg.get("id"), "start_s": start,
+                   "duration_s": seg.get("duration_s", seg.get("end_s", start) - start)}
+            rows.append(row)
+            shot = shots.get(row["id"], seg)
+            entry = timeline[row["index"]] if row["index"] < len(timeline) else {}
+            contract = entry.get("continuity", (shot.get("post") or {}).get("continuity")) or {}
+            expected = " ".join(str(d.get("text") or "") for d in shot.get("dialogue") or [])
+            if row["duration_s"] <= 0:
+                for key in ("speech", "motion", "ocr", "face"):
+                    row[key] = _unknown("missing time window")
+                continue
+            row["speech"] = _probe(_speech, video, row["start_s"], row["duration_s"], expected)
+            for key in ("motion", "ocr", "face"):
+                row[key] = _unknown("OpenCV or frame unavailable")
+            if cv is None or cap is None:
+                continue
+            try:
+                _visuals(cv, cap, row, shot, manifest.get("assets") or {}, manifest_dir, contract)
+            except (cv.error, OSError, AttributeError, ValueError):
+                continue
+    finally:
+        if cap is not None:
+            cap.release()
     return {"mode": "shadow", "segments": rows}

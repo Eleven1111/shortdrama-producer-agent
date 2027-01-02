@@ -31,6 +31,8 @@ documentation, and service behaviour remain the property of their respective own
 
 已从仓库中**移除且不再分发**的内容：第三方原始 prompt 正文、创作者账号标识（`user_*`）与素材直链（CloudFront URL）。`references/reference_registry.json` 只保留 `name` 与 `category` 两个字段。
 
+> **历史归档标签说明**：仓库中早于清理完成的归档标签 `v4.0.0` 与 `archive/v4.6.0-pre-slim` 仍包含清理前的 references/character_cards_visual.json，直至维护者完成历史标签清理。当前分支与后续发布包不再分发该文件。
+
 ## 用途与边界
 
 这些数据在本项目中的用途是**方法论研究**：统计真实生产中的结构写法、约束习惯与修订

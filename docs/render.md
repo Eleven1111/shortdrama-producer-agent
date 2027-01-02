@@ -2,6 +2,13 @@
 
 以下示例沿用同一个项目目录和状态库。只把经批准的镜头和参考图放进任务清单。离线演练需要 Python，无需登录。实际生成需要已登录的 gflow、ffprobe 和支持文件锁的本地文件系统。新版 Flow 首页已用 gflow-cli 0.126.0 的 ui_automation 通道实测，0.116.0 可能找不到新建项目按钮。自动化测试使用模拟响应，默认不提交生成。
 
+`scripts/render.py` 当前适配器约束（gflow-cli 0.126.0）：
+- 支持模型：`omni-1.2-flash`、`omni-1.2`、`veo-lite`（别名 `veo-3.1-lite`）、`veo-lite-lp`。
+- 首尾帧与参考图互斥：`--initial-frame` / `--end-frame` 不可与 `--ref` 混用；`end_frame` 必须搭配 `start_frame`，且 `ingredients` 模式禁用 `end_frame`（忽略占位 `start_frame`）。
+- 分辨率：Omni 必传 `--resolution`（`360p` / `720p`）；Veo 省略 `--resolution` 参数（`identity` 与 `.sd_cache` 不受未使用字段影响）。
+- 不支持参数：显式拒绝 `seed` 与 `negative` / `negative_prompt` / `negativePrompt`。
+- 缓存桥接：传入 `--cache-dir <dir>` 可与 `pipeline.py cache` 共享 `.sd_cache` 跨层成片缓存（演练报告 `sd_cache_hits`，任务完成或 Python `recover(..., cache_dir=..., sd_key=...)` 时自动回写；不自动跳过已有队列外缓存）。
+
 ## 预算和提交
 
 ```sh

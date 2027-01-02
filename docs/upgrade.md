@@ -70,7 +70,9 @@ python3 scripts/runs.py --log .render/runs.jsonl retrieval-eval
 
 - 动作重叠需显式开启 --action-overlap。按后镜 editorial.overlap_frames 回溯素材入点，保持出点不变，增加对应时间线帧数。片头余量不足或紧邻字卡会报错。字幕和对白时间按新段起点计算，请复核切点。--use-manifest-lufs 读取 audio_spotting.target_lufs，显式 --target-lufs 优先。
 - 并肩同向或共同看向画外时，在后镜 editorial.blocking 写 side_by_side 或 shared_look。真实折返仍需 turnaround，轴线重建用 axis_reset。换镜号时 diff-plan 的 reuse_from 只提供复用候选，需核对前后镜与旧素材。
-- 阶段 4.5 默认报告纯色关键帧和未测项。pipeline.py run --stage 4.5 可用 --reject-flat-keyframes 阻断这两类。阶段 8 的 --shadow-media 会将[本地测量](media-judge.md)写入 physical_probes.json。签名裁决需逐项回看。阶段 9 可用与 preflight 相同的签名参数。
+- 阶段 4.5 默认报告纯色关键帧和未测项。pipeline.py run --stage 4.5 可用 --reject-flat-keyframes 阻断这两类。阶段 8 的 --shadow-media 会将[本地测量](media-judge.md)写入 physical_probes.json。阶段 8 可用 `pipeline.py run --stage 8 --realistic-lips <plan.json>` 挂载口型核验计划。签名裁决需逐项回看。阶段 9 可用与 preflight 相同的签名参数。
+- 历史裁决兼容与分场合并收口：缺少 physical_probes.json 的旧版裁决默认阻断，需在 `preflight.py --stage deliver`、`pipeline.py verdict-check`、`pipeline.py scene-merge` 或 `pipeline.py run --stage 9` 显式传入 `--allow-legacy-verdict` 才放行。`pipeline.py scene-merge` 支持 `--active-gpu-sessions`、`--active-autopilot-jobs`、`--review-key`、`--signature`、`--require-signed-review` 与 `--allow-legacy-verdict`。
+- AI 生成内容合规标识（默认关闭，不改变既有成片输出）：`assemble.py --ai-disclosure-label TEXT` 同时渲染角标并写入隐式元数据（`comment=AIGC: ...`、`aigc_disclosure` JSON 及 `-movflags +use_metadata_tags+faststart`）；`--ai-disclosure-meta` 仅写入隐式元数据（未指定标签时默认 `"AI生成内容"`）；也可在 manifest 的 `compliance.ai_disclosure` 中配置。交付时可用 `preflight.py --stage deliver --require-ai-disclosure` 或 manifest `compliance.require_ai_disclosure: true` 强制通过 `ffprobe -show_format` 核验隐式标识。
 
 ## 规则对照
 
@@ -79,4 +81,4 @@ python3 scripts/preflight.py --stage pre-render --manifest build/production_mani
 python3 scripts/rulebook.py --log hits.jsonl
 ```
 
-登记表覆盖本次重点整改的诊断族。默认保留兼容级别。--advisory-craft 将登记的经验项降为警告或建议。--mute-rule ASL01 等仅用于停用单组经验检查的实验，未登记规则和事实错误无法这样关闭。两组分别归档输入、参数和审片记录。日志只记录阶段、命中次数、时间和停用项。last_hit 表示所选日志内最后一次未停用的命中，无法证明该规则改善质量。尚无结果依据时保留原版详表和工艺卡。
+登记表覆盖本次重点整改的诊断族。默认保留兼容级别。--advisory-craft 将登记的经验项降为警告或建议。--mute-rule ASL01 等仅用于停用单组经验检查的实验，未登记规则和事实错误无法这样关闭。`pipeline.py run` 同样支持 `--advisory-craft`、`--mute-rule`、`--rule-log` 以及 `--state-file`（记录跨阶段输入哈希账本并提示过期下游阶段）；可随时用 `pipeline.py state --state-file <path>` 单独核查账本状态。两组分别归档输入、参数和审片记录。日志只记录阶段、命中次数、时间和停用项。last_hit 表示所选日志内最后一次未停用的命中，无法证明该规则改善质量。尚无结果依据时保留原版详表和工艺卡。

@@ -14,13 +14,38 @@ import subprocess
 import time
 
 if __package__:
-    from . import flow_batch, runs
+    from . import common_io, flow_batch, runs
 else:
+    import common_io
     import flow_batch
     import runs
 
 MODEL = "omni-1.2-flash"
+GFLOW_MODELS = {
+    "omni-1.2-flash": ("omni-1.2-flash", "omni"),
+    "omni-1.2": ("omni-1.2", "omni"),
+    "veo-3.1-lite": ("veo-lite", "veo-3.1-lite"),
+    "veo-lite": ("veo-lite", "veo-3.1-lite"),
+    "veo-lite-lp": ("veo-lite-lp", "veo-3.1-lite"),
+}
 VERSION = json.loads((Path(__file__).resolve().parents[1] / "manifest.json").read_text())["version"]
+
+
+def _pipeline_module():
+    if __package__:
+        from . import pipeline
+    else:
+        import pipeline
+    return pipeline
+
+
+def _sd_key(job, root, record):
+    eff_res = record["resolution"] if record["resolution"] != "default" else "720p"
+    norm_job = job
+    if record["resolution"] == "default":
+        norm_job = dict(job)
+        norm_job.pop("resolution", None)
+    return flow_batch.shot_cache_key(norm_job, root, resolution=eff_res)
 
 
 def digest(data):
@@ -29,26 +54,85 @@ def digest(data):
 
 def prepare(job, root):
     prompt = job["prompt"].strip()
-    if not isinstance(job.get("refs", []), list):
+    raw_refs = job.get("refs", [])
+    if not isinstance(raw_refs, list):
         raise ValueError("refs must be a list")
-    refs = [(root / path).resolve() for path in job.get("refs", [])]
     if not prompt or any(f["severity"] == "ERROR" for f in flow_batch.scan_safety_words(prompt)):
         raise ValueError("missing or blocked prompt")
-    spec = flow_batch.model_specs.get_model_spec(MODEL)
-    if job.get("model", MODEL) != MODEL or len(refs) > spec["max_image_refs"]:
-        raise ValueError("only Omni 1.2 Flash within the registered reference limit")
-    if job.get("seed") is not None or any(job.get(k) for k in ("start_frame", "end_frame", "negativePrompt")):
-        raise ValueError("use omni_jobs.json without frame, negative or seed controls")
-    duration, aspect, resolution = job["duration"], job["aspect_ratio"], job["resolution"]
-    if (type(duration) != int or not spec["min_dur"] <= duration <= spec["max_dur"] or
-            aspect not in spec["aspects"] or resolution not in ("360p","720p")):
-        raise ValueError("invalid Omni duration, aspect or resolution")
-    record = dict(trial=job.get("trial", 1), case=job.get("case","production"), shot=job["id"], backend=MODEL,
+    raw_model = str(MODEL if job.get("model") is None else job.get("model")).strip().lower().replace("_", "-")
+    if raw_model not in GFLOW_MODELS:
+        raise ValueError(
+            f"gflow CLI supports only omni-1.2-flash, omni-1.2, veo-lite, veo-lite-lp (got {raw_model!r})"
+        )
+    gflow_model, spec_key = GFLOW_MODELS[raw_model]
+    if job.get("seed") is not None or any(job.get(k) for k in ("negative", "negative_prompt", "negativePrompt")):
+        raise ValueError("gflow CLI does not support seed or negativePrompt flags")
+    mode = str(job.get("mode") or "").strip().lower()
+    sf_raw = job.get("start_frame")
+    ef_raw = job.get("end_frame")
+    sf_path = None
+    ef_path = None
+    if mode == "ingredients":
+        if ef_raw:
+            raise ValueError("end_frame is not supported in ingredients mode")
+        refs = [(root / path).resolve() for path in raw_refs]
+    else:
+        if ef_raw and not sf_raw:
+            raise ValueError("end_frame requires start_frame")
+        if sf_raw:
+            if raw_refs:
+                raise ValueError("gflow CLI cannot combine start_frame (--initial-frame) with refs (--ref)")
+            sf_path = (root / sf_raw).resolve()
+            if not sf_path.is_file():
+                raise ValueError(f"start_frame file not found: {sf_raw}")
+            if ef_raw:
+                ef_path = (root / ef_raw).resolve()
+                if not ef_path.is_file():
+                    raise ValueError(f"end_frame file not found: {ef_raw}")
+            refs = []
+        else:
+            refs = [(root / path).resolve() for path in raw_refs]
+    duration, aspect = job["duration"], job["aspect_ratio"]
+    if type(duration) is not int:
+        raise ValueError("duration must be an integer")
+    raw_resolution = job.get("resolution")
+    resolution = str(raw_resolution).strip().lower() if raw_resolution is not None else ""
+    val_mode = "fl2v" if ef_path is not None else mode
+    spec_errors, _ = flow_batch.model_specs.validate_shot_spec(
+        spec_key,
+        duration=duration,
+        aspect_ratio=aspect,
+        mode=val_mode,
+        resolution=resolution,
+        ref_count=len(refs),
+    )
+    if spec_errors:
+        raise ValueError("; ".join(spec_errors))
+    spec = flow_batch.model_specs.get_model_spec(spec_key) or {}
+    max_refs = spec.get("max_image_refs")
+    if max_refs is not None and len(refs) > max_refs:
+        raise ValueError(f"{spec.get('label') or spec_key} reference count {len(refs)} exceeds limit {max_refs}")
+    is_omni = gflow_model.startswith("omni-")
+    if is_omni:
+        if resolution not in ("360p", "720p"):
+            raise ValueError("Omni gflow CLI requires resolution in ('360p', '720p')")
+        rec_resolution = resolution
+    else:
+        rec_resolution = "default"
+    record = dict(trial=job.get("trial", 1), case=job.get("case","production"), shot=job["id"], backend=gflow_model,
                   prompt=prompt, prompt_sha=digest(prompt.encode()), rules_version=VERSION,
-                  refs_sha=[flow_batch._sha256_file(p) for p in refs], seed=None,
-                  duration=duration, aspect=aspect, resolution=resolution,
+                  refs_sha=[common_io.sha256_file(p) for p in refs], seed=None,
+                  duration=duration, aspect=aspect, resolution=rec_resolution,
                   situation=job.get("situation",""), difficulty=job.get("difficulty",""),
                   strategy=job.get("strategy",""), ref_types=job.get("ref_types",[]))
+    identity_keys = ["case", "shot", "trial", "backend", "prompt_sha",
+                     "refs_sha", "duration", "aspect", "resolution"]
+    if sf_path is not None:
+        record["start_frame_sha"] = common_io.sha256_file(sf_path)
+        identity_keys.append("start_frame_sha")
+        if ef_path is not None:
+            record["end_frame_sha"] = common_io.sha256_file(ef_path)
+            identity_keys.append("end_frame_sha")
     if job.get("refs_sha") is not None and record["refs_sha"] != job["refs_sha"]:
         raise ValueError("benchmark reference digest mismatch")
     trial = record["trial"]
@@ -65,14 +149,21 @@ def prepare(job, root):
     elif trial != 1:
         raise ValueError("trial only applies to benchmark cases")
     # Metadata edits must not cause a new paid submission.
-    identity = {k: record[k] for k in ("case", "shot", "trial", "backend", "prompt_sha",
-                                       "refs_sha", "duration", "aspect", "resolution")}
+    identity = {k: record[k] for k in identity_keys}
     key = digest(json.dumps(identity, sort_keys=True).encode())
     runs.validate(dict(record, run_id=key, cost=None, wait_s=0, human_s=0))
-    args = ["gflow","video","gen","--model",MODEL,"--duration",str(duration),
-            "--aspect",aspect,"--resolution",resolution,"--count","1","--json"]
-    for ref in refs:
-        args.extend(["--ref",str(ref)])
+    args = ["gflow","video","gen","--model",gflow_model,"--duration",str(duration),
+            "--aspect",aspect]
+    if is_omni:
+        args.extend(["--resolution", resolution])
+    args.extend(["--count","1","--json"])
+    if sf_path is not None:
+        args.extend(["--initial-frame", str(sf_path)])
+        if ef_path is not None:
+            args.extend(["--end-frame", str(ef_path)])
+    else:
+        for ref in refs:
+            args.extend(["--ref",str(ref)])
     return key, record, args
 
 
@@ -85,7 +176,7 @@ def playable(path):
     return result.returncode == 0 and bool(result.stdout.strip())
 
 
-def quote(prepared, state, cap):
+def quote(prepared, state, cap, cache_dir=None, sd_keys=None):
     """Offline reservation ceiling. gflow's zero-cap generation can still submit."""
     previous, spent = {}, 0
     if (state / "queue.sqlite").exists():
@@ -94,9 +185,14 @@ def quote(prepared, state, cap):
             spent = db.execute("SELECT coalesce(sum(cap),0) FROM queue").fetchone()[0]
     keys = [k for k, _, _ in prepared]
     fresh = len(set(keys) - previous.keys())
-    return dict(mode="dry-run", count=len(keys), tasks=keys, new_tasks=fresh,
-                reserved_credits=spent, max_new_credits=fresh*cap if cap or not fresh else None,
-                provider_quote=None, existing={k: previous[k] for k in keys if k in previous})
+    result = dict(mode="dry-run", count=len(keys), tasks=keys, new_tasks=fresh,
+                  reserved_credits=spent, max_new_credits=fresh*cap if cap or not fresh else None,
+                  provider_quote=None, existing={k: previous[k] for k in keys if k in previous})
+    if cache_dir is not None:
+        pipe = _pipeline_module()
+        cdir = Path(cache_dir)
+        result["sd_cache_hits"] = sum(1 for k in (sd_keys or []) if pipe.cache_get(cdir, k) is not None)
+    return result
 
 
 def update_log(state, key, status, started, payload=None):
@@ -139,7 +235,7 @@ def place(source, target):
     if target.is_symlink():
         raise ValueError("refusing symlink output")
     if target.exists():
-        if flow_batch._sha256_file(target) != flow_batch._sha256_file(source):
+        if common_io.sha256_file(target) != common_io.sha256_file(source):
             raise ValueError(f"refusing to overwrite {target}")
         return
     with tempfile.NamedTemporaryFile(dir=target.parent) as tmp:
@@ -199,12 +295,13 @@ def _align_download(path):
 
 
 def execute(jobs, root, state, *, authorize=False, budget=0, cap=0, launch=subprocess.run,
-            place_outputs=False):
+            place_outputs=False, cache_dir=None):
     prepared = [prepare(job, root) for job in jobs]
+    sd_keys = [_sd_key(job, root, record) for job, (_, record, _) in zip(jobs, prepared)] if cache_dir is not None else None
     if type(cap) is not int or cap < 0 or type(budget) is not int or budget < 0:
         raise ValueError("expected nonnegative integer credits")
     if not authorize and not place_outputs:
-        return quote(prepared, state, cap)
+        return quote(prepared, state, cap, cache_dir=cache_dir, sd_keys=sd_keys)
     if authorize and not 0 < cap <= budget:
         raise ValueError("explicit positive per-job cap and total credit budget required")
     targets = [destination(root, j) for j in jobs] if place_outputs else []
@@ -259,6 +356,8 @@ def execute(jobs, root, state, *, authorize=False, budget=0, cap=0, launch=subpr
                 db.execute("UPDATE queue SET status='done' WHERE key=?", (key,))
                 db.commit()
             update_log(state, key, "done", started, payload)
+            if cache_dir is not None:
+                _pipeline_module().cache_put(Path(cache_dir), sd_keys[i], out, kind="clip")
             if targets:
                 place(out, targets[i])
             results.append(str(out))
@@ -280,7 +379,7 @@ def confirm_failure(state, key):
         db.execute("UPDATE queue SET status='failed' WHERE key=?", (key,))
 
 
-def recover(state, key, source, media_id=None):
+def recover(state, key, source, media_id=None, cache_dir=None, sd_key=None):
     """Import an operator-confirmed download without calling the provider."""
     if not playable(source):
         raise ValueError("recovered clip is not playable")
@@ -295,6 +394,8 @@ def recover(state, key, source, media_id=None):
         _align_download(out)
         db.execute("UPDATE queue SET status='done' WHERE key=?", (key,))
     update_log(state, key, "done", row[1], {"media_id": media_id})
+    if cache_dir is not None and sd_key:
+        _pipeline_module().cache_put(Path(cache_dir), sd_key, out, kind="clip")
 
 
 def reconcile(state, key, media_id=None, *, download=False, launch=subprocess.run):
@@ -339,6 +440,7 @@ def main():
     p.add_argument("--place",action="store_true",help="copy completed takes to videos/ without overwriting")
     p.add_argument("--budget",type=int,default=0)
     p.add_argument("--cap",type=int,default=0)
+    p.add_argument("--cache-dir",type=Path,help="optional .sd_cache directory for cross-layer clip caching")
     p.add_argument("--experiment", help="固定十题的规则组标识，例如 manual 或 structured")
     p.add_argument("--trial",type=int,choices=range(1,6),default=1)
     a = p.parse_args()
@@ -378,7 +480,8 @@ def main():
         for job in jobs:
             job["experiment"] = a.experiment
     print(json.dumps(execute(jobs,a.jobs.parent,state,authorize=a.authorize_spend,
-                             budget=a.budget,cap=a.cap,place_outputs=a.place),ensure_ascii=False,indent=2))
+                             budget=a.budget,cap=a.cap,place_outputs=a.place,
+                             cache_dir=a.cache_dir),ensure_ascii=False,indent=2))
 
 
 if __name__ == "__main__":

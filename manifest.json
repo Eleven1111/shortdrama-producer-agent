@@ -28,7 +28,9 @@
   "dependencies": {
     "data": [
       "scripts/model_specs.json",
+      "benchmark/README.md",
       "benchmark/cases.json",
+      "benchmark/check_charts.py",
       "benchmark/queries.json",
       "benchmark/structured.json",
       "scripts/vision_ocr.swift",
@@ -51,6 +53,7 @@
       "scripts/audit_pack.py",
       "scripts/benchmark_compile.py",
       "scripts/build_entrypoints.py",
+      "scripts/common_io.py",
       "scripts/compile_manifest.py",
       "scripts/continuity_check.py",
       "scripts/continuity_contract.py",
@@ -78,6 +81,7 @@
       "scripts/runs.py",
       "scripts/score_spotting.py",
       "scripts/script_lint.py",
+      "scripts/stage_state.py",
       "scripts/validate_structure.py",
       "scripts/voice_cast_check.py"
     ],
@@ -106,6 +110,14 @@
       "packs/seedance-retrieval/seedance_search.py",
       "packs/series/series-microdrama-protocol.md",
       "packs/series/world_state_check.py"
+    ],
+    "docs": [
+      "docs/media-judge.md",
+      "docs/render.md",
+      "docs/retrieval-eval.md",
+      "docs/upgrade.md",
+      "docs/v5.6-audit.md",
+      "docs/workflow-legacy.md"
     ]
   },
   "data": {

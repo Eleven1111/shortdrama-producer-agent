@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import argparse
 import datetime
-import hashlib
 import json
 import pathlib
 import re
@@ -26,6 +25,7 @@ if str(HERE) not in sys.path:
 
 import assemble
 import audit_evidence
+import common_io  # noqa: E402
 import edit_check  # noqa: E402
 import model_specs  # noqa: E402
 import prompt_compiler
@@ -282,16 +282,13 @@ def check_prerender_stage(
                 break
 
     asset_versions_seen: dict[str, set[str]] = {}
-    for aid, acfg in assets.items():
-        if not isinstance(acfg, dict):
-            continue
-        apath = str(acfg.get("path") or "").strip()
+    for aid, _, apath, allow_cross in common_io.extract_asset_entries(manifest):
         if apath and not skip_file_check and not (manifest_dir / apath).exists():
             errors.append(f"资产 SSOT 缺失文件: assets[{aid}] -> {apath}")
         if apath and project_ver:
             path_vers = {m.group(1).lower() for m in VERSION_TOKEN_RE.finditer(apath)}
             for pv in path_vers:
-                if pv != project_ver and not acfg.get("allow_cross_version"):
+                if pv != project_ver and not allow_cross:
                     errors.append(f"跨版本资产目录污染: 项目 `{project_ver}` 引用了 `{aid}` 路径 `{apath}`")
 
     for sh in shots:
@@ -507,12 +504,7 @@ def check_prerender_stage(
     }
 
 
-def _sha256_file(path: pathlib.Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as fh:
-        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
-            h.update(chunk)
-    return h.hexdigest()
+_sha256_file = common_io.sha256_file
 
 
 def detect_test_pattern(video: pathlib.Path) -> bool | None:
@@ -551,6 +543,8 @@ def check_deliver_stage(
     review_key: pathlib.Path | None = None,
     signature: pathlib.Path | None = None,
     require_signed_review: bool = False,
+    allow_legacy_verdict: bool = False,
+    require_ai_disclosure: bool = False,
 ) -> dict:
     """Validate Stage 9 final delivery gate (PASS verdict + SHA256 + teardown == 0)."""
     errors: list[str] = []
@@ -608,8 +602,11 @@ def check_deliver_stage(
             f"成片 SHA256 不一致（审片针对 {expected_sha[:12]}…，实际文件为 {actual_sha[:12]}…）—— 改片后必须触发同子代理差异复审"
         )
 
-    strict = require_signed_review or bool((manifest or {}).get("audit_policy") or verdict_data.get("audit_policy")
-                  or verdict_data.get("probes_sha256"))
+    strict = (
+        require_signed_review
+        or not allow_legacy_verdict
+        or bool((manifest or {}).get("audit_policy") or verdict_data.get("audit_policy") or verdict_data.get("probes_sha256"))
+    )
     probes_path = verdict_path.parent / "physical_probes.json"
     if not strict and probes_path.is_file():
         strict = "cut_review" in json.loads(probes_path.read_bytes())
@@ -649,12 +646,48 @@ def check_deliver_stage(
             if not has_audio:
                 warnings.append("交付成片未检测到音频流")
 
+    need_ai_disclosure = require_ai_disclosure or bool(
+        ((manifest or {}).get("compliance") or {}).get("require_ai_disclosure")
+    )
+    ai_disclosure_verified: bool | None = None
+    if need_ai_disclosure:
+        if not shutil.which("ffprobe"):
+            ai_disclosure_verified = False
+            errors.append("缺少 ffprobe，无法核验 AI 生成内容隐式标识元数据（需 format.tags.aigc_disclosure 或含 AIGC 的 comment）")
+        else:
+            fproc = subprocess.run(
+                ["ffprobe", "-v", "error", "-print_format", "json", "-show_format", str(video_path)],
+                capture_output=True, text=True, check=False,
+            )
+            if fproc.returncode != 0:
+                ai_disclosure_verified = False
+                errors.append(f"ffprobe 读取交付成片格式元数据失败: {fproc.stderr.strip()}")
+            else:
+                try:
+                    raw_tags = (json.loads(fproc.stdout).get("format") or {}).get("tags") or {}
+                except ValueError:
+                    raw_tags = {}
+                tags = {str(k).lower(): str(v).strip() for k, v in raw_tags.items() if v is not None}
+                has_aigc_tag = False
+                raw_disc = tags.get("aigc_disclosure", "")
+                if raw_disc:
+                    try:
+                        disc_obj = json.loads(raw_disc)
+                        has_aigc_tag = isinstance(disc_obj, dict) and disc_obj.get("aigc") is True
+                    except ValueError:
+                        has_aigc_tag = False
+                has_aigc_comment = tags.get("comment", "").strip().lower().startswith("aigc:")
+                ai_disclosure_verified = has_aigc_tag or has_aigc_comment
+                if not ai_disclosure_verified:
+                    errors.append("缺少 AI 生成内容隐式标识元数据（需 format.tags.aigc_disclosure 合法 JSON 且 aigc=true，或 comment 以 AIGC: 开头）")
+
     return {
         "stage": "deliver",
         "errors": errors,
         "warnings": warnings,
         "metrics": {
             "signature_verified": verified,
+            "legacy_unverified": not strict,
             "content_review": "pending_human_confirmation",
             "test_pattern": chart,
             "actual_sha256": actual_sha,
@@ -662,6 +695,7 @@ def check_deliver_stage(
             "critical_count": crit,
             "has_video": has_video,
             "has_audio": has_audio,
+            "ai_disclosure_verified": ai_disclosure_verified,
         },
     }
 
@@ -674,6 +708,8 @@ def main() -> int:
     ap.add_argument("--review", help="script 阶段独立双盲推敲审读报告路径（校验 100%% 逐句覆盖 + PASS + 0 阻断）")
     ap.add_argument("--manifest", help="显式指定 production_manifest.json 路径")
     ap.add_argument("--require-signed-review", action="store_true")
+    ap.add_argument("--allow-legacy-verdict", action="store_true", help="显式放行无 physical_probes.json 的历史裁决")
+    ap.add_argument("--require-ai-disclosure", action="store_true", help="deliver 阶段强制核验 AI 生成内容隐式标识元数据")
     ap.add_argument("--advisory-craft", action="store_true", help="按登记表将经验检查降为警告或建议")
     ap.add_argument("--mute-rule", action="append", default=[], help="仅用于经验规则对照实验")
     ap.add_argument("--rule-log", type=pathlib.Path, help="追加规则命中记录，不含剧本正文")
@@ -740,7 +776,9 @@ def main() -> int:
         if not ver.is_absolute() and not ver.exists():
             ver = manifest_dir / ver
         res = check_deliver_stage(vp, ver, manifest=manifest_data, review_key=args.review_key,
-                                  signature=args.signature, require_signed_review=args.require_signed_review)
+                                  signature=args.signature, require_signed_review=args.require_signed_review,
+                                  allow_legacy_verdict=args.allow_legacy_verdict,
+                                  require_ai_disclosure=args.require_ai_disclosure)
 
     try:
         rulebook.apply(res, advisory=args.advisory_craft, muted=args.mute_rule, log=args.rule_log)

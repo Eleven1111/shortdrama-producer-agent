@@ -43,6 +43,7 @@ if str(HERE) not in sys.path:
 import animatic  # noqa: E402
 import audit_evidence  # noqa: E402
 import audit_pack  # noqa: E402
+import common_io  # noqa: E402
 import continuity_check  # noqa: E402
 import craft_lint  # noqa: E402
 import diagnose_prompt  # noqa: E402
@@ -52,24 +53,17 @@ import model_specs  # noqa: E402
 import omni_check  # noqa: E402
 import preflight  # noqa: E402
 import prep_script_review  # noqa: E402
+import rulebook  # noqa: E402
+import stage_state  # noqa: E402
 
 DEFAULT_PROBE_HOSTS = ("oauth2.googleapis.com", "daily-cloudcode-pa.googleapis.com")
 FAKE_IP_PREFIX = "198.18."
+VERSION = json.loads((HERE.parent / "manifest.json").read_text(encoding="utf-8"))["version"]
 
 
-def _sha256_file(path: pathlib.Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as fh:
-        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
-            h.update(chunk)
-    return h.hexdigest()
-
-
-def _resolve_path(raw: str | None, base_dir: pathlib.Path) -> pathlib.Path | None:
-    if not raw:
-        return None
-    p = pathlib.Path(raw)
-    return p if p.is_absolute() else (base_dir / p)
+_sha256_file = common_io.sha256_file
+_resolve_path = common_io.resolve_path
+_extract_assets_flat = common_io.extract_assets_flat
 
 
 def _probe_host_curl(host: str, *, bypass_proxy: bool, timeout_s: int = 5) -> dict:
@@ -190,28 +184,6 @@ def run_probe(
         "advice": advice,
         "recommended_model_tier": "fast",
     }
-
-
-def _extract_assets_flat(manifest: dict) -> list[tuple[str, str, str]]:
-    """Return list of (asset_id, kind, relative_path) supporting both flat and nested manifest.assets."""
-    assets = manifest.get("assets") or {}
-    items: list[tuple[str, str, str]] = []
-    if not isinstance(assets, dict):
-        return items
-    group_map = {"characters": "char", "props": "prop", "locations": "loc"}
-    for key, val in assets.items():
-        if key in group_map and isinstance(val, dict):
-            kind = group_map[key]
-            for eid, rel in val.items():
-                if isinstance(rel, str) and rel.strip():
-                    items.append((str(eid), kind, rel.strip()))
-        elif isinstance(val, dict) and isinstance(val.get("path"), str):
-            raw_kind = str(val.get("kind") or "ent").lower()
-            kind = {"character": "char", "char": "char", "prop": "prop", "location": "loc", "loc": "loc"}.get(raw_kind, "ent")
-            items.append((str(key), kind, val["path"].strip()))
-        elif key == "hero" and isinstance(val, str) and val.strip():
-            items.append(("hero", "hero", val.strip()))
-    return items
 
 
 def build_contact_sheets(
@@ -503,8 +475,10 @@ def shard_audit_pack(
         assigned_global.append("cut_decisions")
     if "dialogue_sync" in req_keys:
         assigned_global.append("dialogue_sync")
+    if "media_judge" in req_keys:
+        assigned_global.append("media_judge")
 
-    shards_info: list[dict] = []
+    shard_entries: list[dict] = []
     for s_idx, grp in enumerate(groups, 1):
         sdir = shards_dir / f"shard_{s_idx:02d}"
         sdir.mkdir(parents=True, exist_ok=True)
@@ -522,6 +496,50 @@ def shard_audit_pack(
                     shard_keys.append(k)
         t_start = min((float(s.get("start_s", 0.0)) for s in grp), default=0.0)
         t_end = max((float(s.get("end_s", float(s.get("start_s", 0.0)) + float(s.get("duration_s", 0.0)))) for s in grp), default=0.0)
+        shard_entries.append({
+            "shard_index": s_idx,
+            "dir": sdir,
+            "t_start": t_start,
+            "t_end": t_end,
+            "time_window_s": [round(t_start, 2), round(t_end, 2)],
+            "segment_indices": sorted(seg_indices),
+            "required_keys": shard_keys,
+        })
+
+    if shard_entries:
+        lips_rows = probes.get("realistic_lips") if isinstance(probes.get("realistic_lips"), list) else []
+        n_shards = len(shard_entries)
+        for k in req_keys:
+            if not k.startswith("lips_"):
+                continue
+            target_idx = 0
+            if n_shards > 1:
+                try:
+                    li = int(k.split("_", 1)[1])
+                    lip_start = float(lips_rows[li]["start_s"]) if 0 <= li < len(lips_rows) and isinstance(lips_rows[li], dict) else None
+                except (ValueError, KeyError, TypeError):
+                    lip_start = None
+                if lip_start is not None:
+                    for idx_s, ent in enumerate(shard_entries):
+                        upper_match = lip_start <= ent["t_end"] if idx_s == n_shards - 1 else lip_start < ent["t_end"]
+                        if ent["t_start"] <= lip_start and upper_match:
+                            target_idx = idx_s
+                            break
+            if k not in shard_entries[target_idx]["required_keys"]:
+                shard_entries[target_idx]["required_keys"].append(k)
+
+        assigned_all = {k for ent in shard_entries for k in ent["required_keys"]}
+        for k in req_keys:
+            if k not in assigned_all:
+                shard_entries[0]["required_keys"].append(k)
+                assigned_all.add(k)
+
+    shards_info: list[dict] = []
+    for ent in shard_entries:
+        s_idx = ent["shard_index"]
+        sdir = ent["dir"]
+        t_start, t_end = ent["t_start"], ent["t_end"]
+        shard_keys = ent["required_keys"]
         tpl = {
             "shard_index": s_idx,
             "video_sha256": probes["video_sha256"],
@@ -530,16 +548,16 @@ def shard_audit_pack(
             "verdict": "PENDING",
             "critical_count": 0,
             "repair_tier": "none",
-            "time_window_s": [round(t_start, 2), round(t_end, 2)],
-            "segment_indices": sorted(seg_indices),
+            "time_window_s": ent["time_window_s"],
+            "segment_indices": ent["segment_indices"],
             "evidence": {k: "" for k in shard_keys},
             "defects": [],
         }
         (sdir / "verdict_template.json").write_text(json.dumps(tpl, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         mmss_hint = f"{int(t_start // 60):02d}:{int(t_start % 60):02d}–{int(t_end // 60):02d}:{int(t_end % 60):02d}"
         prompt = (
-            f"# Stage 8 分场并行盲审分片 {s_idx}/{len(groups)}（{mmss_hint}）\n\n"
-            f"- 仅重点审查片段索引：{sorted(seg_indices)}（全局项仅在 shard_01 填写）\n"
+            f"# Stage 8 分场并行盲审分片 {s_idx}/{len(shard_entries)}（{mmss_hint}）\n\n"
+            f"- 仅重点审查片段索引：{ent['segment_indices']}（全局项仅在 shard_01 填写）\n"
             f"- 必填 evidence 键（每项必须含片中 `MM:SS` 时间戳与具体观察，不得重复复制）：{shard_keys}\n"
             f"- 交回前运行 `python3 scripts/pipeline.py verdict-check` 预检，避免缺时间戳返工。\n"
         )
@@ -547,8 +565,8 @@ def shard_audit_pack(
         shards_info.append({
             "shard_index": s_idx,
             "dir": str(sdir),
-            "time_window_s": tpl["time_window_s"],
-            "segment_indices": tpl["segment_indices"],
+            "time_window_s": ent["time_window_s"],
+            "segment_indices": ent["segment_indices"],
             "required_keys": shard_keys,
         })
 
@@ -570,6 +588,10 @@ def merge_scene_verdicts(
     video_path: pathlib.Path | None = None,
     manifest_path: pathlib.Path | None = None,
     teardown: dict | None = None,
+    review_key: pathlib.Path | None = None,
+    signature: pathlib.Path | None = None,
+    require_signed_review: bool = False,
+    allow_legacy_verdict: bool = False,
 ) -> dict:
     probes_path = audit_dir / "physical_probes.json"
     probes = json.loads(probes_path.read_text(encoding="utf-8"))
@@ -629,7 +651,15 @@ def merge_scene_verdicts(
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(merged, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
-    check = check_verdict_self(out_path, video_path=video_path, manifest_path=manifest_path)
+    check = check_verdict_self(
+        out_path,
+        video_path=video_path,
+        manifest_path=manifest_path,
+        review_key=review_key,
+        signature=signature,
+        require_signed_review=require_signed_review,
+        allow_legacy_verdict=allow_legacy_verdict,
+    )
     return {"merged_path": str(out_path), "verdict": merged["verdict"], "check": check}
 
 
@@ -639,6 +669,7 @@ def check_verdict_self(
     video_path: pathlib.Path | None = None,
     manifest_path: pathlib.Path | None = None,
     review_key=None, signature=None, require_signed_review=False,
+    allow_legacy_verdict: bool = False,
 ) -> dict:
     """Fast deterministic schema & MM:SS self-check before a blind auditor hands back verdict."""
     if not verdict_path.is_file():
@@ -651,20 +682,26 @@ def check_verdict_self(
     if verdict_path.parent.joinpath("physical_probes.json").is_file():
         errors.extend(audit_evidence.verify_evidence(verdict, verdict_path.parent, sha, manifest))
     else:
-        ev = verdict.get("evidence") or {}
-        if not isinstance(ev, dict) or not ev:
-            errors.append("缺少 evidence 字段")
-        else:
-            for k, v in ev.items():
-                if not isinstance(v, str) or not re.search(r"(?<!\d)(\d+):([0-5]\d)(?!\d)", v):
-                    errors.append(f"evidence.{k} 缺少 MM:SS 时间戳")
+        if not allow_legacy_verdict:
+            errors.append("缺少同目录 physical_probes.json，默认严格门禁禁止无探针放行（历史项目请显式传 --allow-legacy-verdict）")
+        ev = verdict.get("evidence")
+        if not allow_legacy_verdict or (isinstance(ev, dict) and ev):
+            if not isinstance(ev, dict) or not ev:
+                errors.append("缺少 evidence 字段")
+            else:
+                for k, v in ev.items():
+                    if not isinstance(v, str) or not re.search(r"(?<!\d)(\d+):([0-5]\d)(?!\d)", v):
+                        errors.append(f"evidence.{k} 缺少 MM:SS 时间戳")
 
     metrics = {"content_review": "pending_human_confirmation"}
     if video_path and not video_path.is_file():
         errors.append("交付成片不存在")
     if video_path and video_path.is_file():
-        deliver = preflight.check_deliver_stage(video_path, verdict_path, manifest=manifest, review_key=review_key,
-                                                 signature=signature, require_signed_review=require_signed_review)
+        deliver = preflight.check_deliver_stage(
+            video_path, verdict_path, manifest=manifest, review_key=review_key,
+            signature=signature, require_signed_review=require_signed_review,
+            allow_legacy_verdict=allow_legacy_verdict,
+        )
         metrics.update(deliver["metrics"])
         for e in deliver["errors"]:
             if e not in errors:
@@ -833,7 +870,13 @@ def run_stage(
     render_animatic: bool = False,
     scene_shards: int = 0,
     shadow_media=False, review_key=None, signature=None, require_signed_review=False,
+    allow_legacy_verdict: bool = False,
+    lip_plan: pathlib.Path | None = None,
     reject_flat_keyframes=False,
+    advisory_craft: bool = False,
+    mute_rules: tuple[str, ...] = (),
+    rule_log: pathlib.Path | None = None,
+    state_file: pathlib.Path | None = None,
     strict: bool = False,
     probe_colab: bool = False,
 ) -> dict:
@@ -1041,7 +1084,10 @@ def run_stage(
         if not video_path or not video_path.is_file():
             return {"stage": stage, "ok": False, "errors": ["stage 8 需提供 --video"], "warnings": [], "recommended_model_tier": "reasoning"}
         ad = out_dir or (video_path.parent / "audit_pack")
-        ap_res = audit_pack.generate_audit_pack(video_path, ad, manifest_path=manifest_path, ledger_path=ledger_path, shadow_media=shadow_media)
+        ap_res = audit_pack.generate_audit_pack(
+            video_path, ad, manifest_path=manifest_path, ledger_path=ledger_path,
+            shadow_media=shadow_media, lip_plan=lip_plan,
+        )
         details["audit_pack"] = ap_res
         if scene_shards > 1:
             details["scene_shards"] = shard_audit_pack(ad, manifest_path=manifest_path, ledger_path=ledger_path, max_shards=scene_shards)
@@ -1049,15 +1095,68 @@ def run_stage(
     elif stage == "9":
         if not video_path or not verdict_path:
             return {"stage": stage, "ok": False, "errors": ["stage 9 需提供 --video 与 --verdict"], "warnings": [], "recommended_model_tier": "fast"}
-        vc = check_verdict_self(verdict_path, video_path=video_path, manifest_path=manifest_path,
-                                review_key=review_key, signature=signature, require_signed_review=require_signed_review)
+        vc = check_verdict_self(
+            verdict_path, video_path=video_path, manifest_path=manifest_path,
+            review_key=review_key, signature=signature, require_signed_review=require_signed_review,
+            allow_legacy_verdict=allow_legacy_verdict,
+        )
         details["verdict_check"] = vc
         errors.extend(vc["errors"])
     else:
         return {"stage": stage, "ok": False, "errors": [f"不支持的 stage: {stage}"], "warnings": [], "recommended_model_tier": "fast"}
 
-    ok = not errors and (not strict or not warnings)
-    return {
+    extra_rb: dict = {}
+    if stage in ("2", "4") and (advisory_craft or mute_rules or rule_log):
+        rb_res = {"stage": stage, "errors": errors, "warnings": warnings}
+        try:
+            rulebook.apply(rb_res, advisory=advisory_craft, muted=mute_rules, log=rule_log)
+        except ValueError as exc:
+            return {
+                "stage": stage,
+                "ok": False,
+                "errors": [str(exc)],
+                "warnings": [],
+                "details": details,
+                "recommended_model_tier": tier,
+            }
+        errors = rb_res["errors"]
+        warnings = rb_res["warnings"]
+        extra_rb = {
+            "advice": rb_res["advice"],
+            "rule_hits": rb_res["rule_hits"],
+            "muted": rb_res["muted"],
+        }
+
+    stage_ok = not errors and (not strict or not warnings)
+    if state_file is not None:
+        sf_path = pathlib.Path(state_file).expanduser().resolve()
+        stage_state.record_stage(
+            sf_path,
+            stage,
+            stage_ok,
+            {
+                "script": script_path,
+                "manifest": manifest_path,
+                "verdict": verdict_path,
+                "video": video_path,
+                "ledger": ledger_path,
+            },
+            version=VERSION,
+        )
+        st_info = stage_state.inspect_state(sf_path)
+        details["stage_state"] = st_info
+        if stage in stage_state.STAGE_ORDER:
+            cur_idx = stage_state.STAGE_ORDER.index(stage)
+            stale_downstream = [
+                s for s in st_info["stale_stages"]
+                if s in stage_state.STAGE_ORDER and stage_state.STAGE_ORDER.index(s) > cur_idx
+            ]
+            if stale_downstream:
+                warnings.append(f"[STAGE_STATE] 下游阶段已过期需重跑: {', '.join(stale_downstream)}")
+
+    ok = stage_ok and (not strict or not warnings)
+
+    result = {
         "stage": stage,
         "ok": ok,
         "errors": errors,
@@ -1065,6 +1164,8 @@ def run_stage(
         "details": details,
         "recommended_model_tier": tier,
     }
+    result.update(extra_rb)
+    return result
 
 
 def main() -> int:
@@ -1113,12 +1214,22 @@ def main() -> int:
     p_sm.add_argument("--out", required=True)
     p_sm.add_argument("--video")
     p_sm.add_argument("--manifest")
+    p_sm.add_argument("--review-key", type=pathlib.Path)
+    p_sm.add_argument("--signature", type=pathlib.Path)
+    p_sm.add_argument("--require-signed-review", action="store_true")
+    p_sm.add_argument("--allow-legacy-verdict", action="store_true")
+    p_sm.add_argument("--active-gpu-sessions", type=int)
+    p_sm.add_argument("--active-autopilot-jobs", type=int)
     p_sm.add_argument("--json", action="store_true")
 
     p_vc = sub.add_parser("verdict-check", help="Stage 8->9 交回前自检 audit_verdict.json")
     p_vc.add_argument("verdict")
     p_vc.add_argument("--video")
     p_vc.add_argument("--manifest")
+    p_vc.add_argument("--review-key", type=pathlib.Path)
+    p_vc.add_argument("--signature", type=pathlib.Path)
+    p_vc.add_argument("--require-signed-review", action="store_true")
+    p_vc.add_argument("--allow-legacy-verdict", action="store_true")
     p_vc.add_argument("--json", action="store_true")
 
     p_cache = sub.add_parser("cache", help="内容哈希增量缓存")
@@ -1144,6 +1255,10 @@ def main() -> int:
     p_diff.add_argument("--resolution", default="720p", choices=["360p", "720p", "1080p", "4k"])
     p_diff.add_argument("--json", action="store_true")
 
+    p_state = sub.add_parser("state", help="检查跨阶段输入哈希账本与过期下游阶段")
+    p_state.add_argument("--state-file", type=pathlib.Path, required=True)
+    p_state.add_argument("--json", action="store_true")
+
     p_run = sub.add_parser("run", help="聚合执行单阶段全部确定性检查")
     p_run.add_argument("--stage", required=True, choices=["0", "2", "4", "4.5", "8", "9"])
     p_run.add_argument("--manifest")
@@ -1160,10 +1275,16 @@ def main() -> int:
     p_run.add_argument("--scene-shards", type=int, default=0)
     p_run.add_argument("--probe-colab", action="store_true")
     p_run.add_argument("--require-signed-review", action="store_true")
+    p_run.add_argument("--allow-legacy-verdict", action="store_true")
     p_run.add_argument("--review-key", type=pathlib.Path)
     p_run.add_argument("--signature", type=pathlib.Path)
     p_run.add_argument("--shadow-media", action="store_true")
+    p_run.add_argument("--realistic-lips", type=pathlib.Path)
     p_run.add_argument("--reject-flat-keyframes", action="store_true")
+    p_run.add_argument("--advisory-craft", action="store_true", help="按登记表将经验检查降为警告或建议")
+    p_run.add_argument("--mute-rule", action="append", default=[], help="仅用于经验规则对照实验")
+    p_run.add_argument("--rule-log", type=pathlib.Path, help="追加规则命中记录，不含剧本正文")
+    p_run.add_argument("--state-file", type=pathlib.Path, help="跨阶段输入哈希账本 JSON 路径")
     p_run.add_argument("--strict", action="store_true")
     p_run.add_argument("--json", action="store_true")
 
@@ -1216,12 +1337,27 @@ def main() -> int:
         return _emit(res, ok=True)
 
     if args.cmd == "scene-merge":
+        if (args.active_gpu_sessions is None) != (args.active_autopilot_jobs is None):
+            ap.error("请同时提供 --active-gpu-sessions 与 --active-autopilot-jobs")
+        teardown = (
+            {
+                "active_gpu_sessions": args.active_gpu_sessions,
+                "active_autopilot_jobs": args.active_autopilot_jobs,
+            }
+            if args.active_gpu_sessions is not None and args.active_autopilot_jobs is not None
+            else None
+        )
         res = merge_scene_verdicts(
             [pathlib.Path(p).expanduser().resolve() for p in args.shards],
             pathlib.Path(args.audit_dir).expanduser().resolve(),
             pathlib.Path(args.out).expanduser().resolve(),
             video_path=pathlib.Path(args.video).expanduser().resolve() if args.video else None,
             manifest_path=pathlib.Path(args.manifest).expanduser().resolve() if args.manifest else None,
+            teardown=teardown,
+            review_key=args.review_key,
+            signature=args.signature,
+            require_signed_review=args.require_signed_review,
+            allow_legacy_verdict=args.allow_legacy_verdict,
         )
         return _emit(res, ok=res["check"]["ok"])
 
@@ -1230,6 +1366,10 @@ def main() -> int:
             pathlib.Path(args.verdict).expanduser().resolve(),
             video_path=pathlib.Path(args.video).expanduser().resolve() if args.video else None,
             manifest_path=pathlib.Path(args.manifest).expanduser().resolve() if args.manifest else None,
+            review_key=args.review_key,
+            signature=args.signature,
+            require_signed_review=args.require_signed_review,
+            allow_legacy_verdict=args.allow_legacy_verdict,
         )
         return _emit(res, ok=res["ok"])
 
@@ -1258,6 +1398,10 @@ def main() -> int:
         )
         return _emit(res, ok=True)
 
+    if args.cmd == "state":
+        res = stage_state.inspect_state(args.state_file.expanduser().resolve())
+        return _emit(res, ok=not res["stale_stages"])
+
     res = run_stage(
         args.stage,
         manifest_path=pathlib.Path(args.manifest).expanduser().resolve() if args.manifest else None,
@@ -1273,7 +1417,12 @@ def main() -> int:
         render_animatic=args.render_animatic,
         scene_shards=args.scene_shards, shadow_media=args.shadow_media,
         require_signed_review=args.require_signed_review, review_key=args.review_key,
-        signature=args.signature, reject_flat_keyframes=args.reject_flat_keyframes,
+        signature=args.signature, allow_legacy_verdict=args.allow_legacy_verdict,
+        lip_plan=args.realistic_lips, reject_flat_keyframes=args.reject_flat_keyframes,
+        advisory_craft=args.advisory_craft,
+        mute_rules=tuple(args.mute_rule),
+        rule_log=args.rule_log,
+        state_file=args.state_file,
         probe_colab=args.probe_colab,
         strict=args.strict,
     )

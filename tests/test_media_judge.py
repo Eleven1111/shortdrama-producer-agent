@@ -43,6 +43,7 @@ def test_speech_uses_measured_output(tmp_path, monkeypatch):
     model = tmp_path / "mock.bin"
     model.touch()
     monkeypatch.setenv("SDP_WHISPER_MODEL", str(model))
+    monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/whisper-cli" if name == "whisper-cli" else None)
     monkeypatch.setattr(subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(
         cmd, 0, stdout="开门！" if cmd[0] == "whisper-cli" else ""))
     assert judge._speech("clip", 1, 2, "开 门")["character_similarity"] == 1
