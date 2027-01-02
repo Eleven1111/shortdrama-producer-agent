@@ -551,6 +551,7 @@ def check_deliver_stage(
     review_key: pathlib.Path | None = None,
     signature: pathlib.Path | None = None,
     require_signed_review: bool = False,
+    allow_legacy_verdict: bool = False,
 ) -> dict:
     """Validate Stage 9 final delivery gate (PASS verdict + SHA256 + teardown == 0)."""
     errors: list[str] = []
@@ -608,8 +609,11 @@ def check_deliver_stage(
             f"成片 SHA256 不一致（审片针对 {expected_sha[:12]}…，实际文件为 {actual_sha[:12]}…）—— 改片后必须触发同子代理差异复审"
         )
 
-    strict = require_signed_review or bool((manifest or {}).get("audit_policy") or verdict_data.get("audit_policy")
-                  or verdict_data.get("probes_sha256"))
+    strict = (
+        require_signed_review
+        or not allow_legacy_verdict
+        or bool((manifest or {}).get("audit_policy") or verdict_data.get("audit_policy") or verdict_data.get("probes_sha256"))
+    )
     probes_path = verdict_path.parent / "physical_probes.json"
     if not strict and probes_path.is_file():
         strict = "cut_review" in json.loads(probes_path.read_bytes())
@@ -655,6 +659,7 @@ def check_deliver_stage(
         "warnings": warnings,
         "metrics": {
             "signature_verified": verified,
+            "legacy_unverified": not strict,
             "content_review": "pending_human_confirmation",
             "test_pattern": chart,
             "actual_sha256": actual_sha,
@@ -674,6 +679,7 @@ def main() -> int:
     ap.add_argument("--review", help="script 阶段独立双盲推敲审读报告路径（校验 100%% 逐句覆盖 + PASS + 0 阻断）")
     ap.add_argument("--manifest", help="显式指定 production_manifest.json 路径")
     ap.add_argument("--require-signed-review", action="store_true")
+    ap.add_argument("--allow-legacy-verdict", action="store_true", help="显式放行无 physical_probes.json 的历史裁决")
     ap.add_argument("--advisory-craft", action="store_true", help="按登记表将经验检查降为警告或建议")
     ap.add_argument("--mute-rule", action="append", default=[], help="仅用于经验规则对照实验")
     ap.add_argument("--rule-log", type=pathlib.Path, help="追加规则命中记录，不含剧本正文")
@@ -740,7 +746,8 @@ def main() -> int:
         if not ver.is_absolute() and not ver.exists():
             ver = manifest_dir / ver
         res = check_deliver_stage(vp, ver, manifest=manifest_data, review_key=args.review_key,
-                                  signature=args.signature, require_signed_review=args.require_signed_review)
+                                  signature=args.signature, require_signed_review=args.require_signed_review,
+                                  allow_legacy_verdict=args.allow_legacy_verdict)
 
     try:
         rulebook.apply(res, advisory=args.advisory_craft, muted=args.mute_rule, log=args.rule_log)

@@ -344,7 +344,10 @@ def test_synthetic_animatic_assemble_audit_and_deliver_pipeline(tmp_path: pathli
     assert preflight.check_deliver_stage(final_mp4, verdict_p)["errors"]
     legacy = tmp_path / "legacy.json"
     legacy.write_text(json.dumps(verdict_obj), encoding="utf-8")
-    assert preflight.check_deliver_stage(final_mp4, legacy)["errors"] == []
+    assert preflight.check_deliver_stage(final_mp4, legacy)["errors"]
+    legacy_ok = preflight.check_deliver_stage(final_mp4, legacy, allow_legacy_verdict=True)
+    assert legacy_ok["errors"] == []
+    assert legacy_ok["metrics"]["legacy_unverified"] is True
     template = json.loads((verdict_p.parent / "audit_verdict_template.json").read_bytes())
     template.update(verdict_obj)
     template["evidence"] = {k: f"00:01 synthetic {k} observation" for k in template["evidence"]}
