@@ -112,7 +112,9 @@ def test_keyframe_and_signed_mode(tmp_path):
 def test_all_reference_slots(tmp_path):
     import benchmark_compile
     report = benchmark_compile.build(tmp_path)
-    assert not report["errors"] and report["dialects_checked"]==30 and report["verified_ref_lists"]==40
+    assert not report["errors"] and report["dialects_checked"]==60 and report["verified_ref_lists"]==80
+    core_report = benchmark_compile.build(tmp_path / "core", suite="core")
+    assert not core_report["errors"] and core_report["dialects_checked"]==30 and core_report["verified_ref_lists"]==40
 
 
 def test_reorder_detects_existing_clips(tmp_path):

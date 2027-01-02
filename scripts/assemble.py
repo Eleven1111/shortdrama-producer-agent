@@ -349,6 +349,8 @@ def _resolve_ai_disclosure(
         raise ValueError(f"compliance.ai_disclosure.position 不支持: {position!r}")
     explicit_label = str(cfg.get("explicit_label") or "").strip()
     implicit_metadata = bool(cfg.get("implicit_metadata", True)) if enabled else False
+    duration_s = float(cfg["duration_s"]) if cfg.get("duration_s") is not None else None
+    font_size_px = int(cfg["font_size_px"]) if cfg.get("font_size_px") is not None else None
 
     if ai_disclosure_label is not None:
         lbl = ai_disclosure_label.strip()
@@ -366,13 +368,18 @@ def _resolve_ai_disclosure(
     if not enabled:
         return None
     meta_label = explicit_label or "AI生成内容"
-    return {
+    out = {
         "enabled": True,
         "explicit_label": explicit_label,
         "implicit_metadata": implicit_metadata,
         "meta_label": meta_label,
         "position": position,
     }
+    if duration_s is not None:
+        out["duration_s"] = duration_s
+    if font_size_px is not None:
+        out["font_size_px"] = font_size_px
+    return out
 
 
 def render_ai_disclosure_badge(
@@ -382,15 +389,17 @@ def render_ai_disclosure_badge(
     width: int = 1920,
     height: int = 1080,
     position: str = "top-right",
+    font_size_px: int | None = None,
 ) -> None:
-    """Render a subtle corner AI-content disclosure badge PNG with Pillow."""
+    """Render a compliant corner AI-content disclosure badge PNG (GB 45438-2025: >=5% short side)."""
     from PIL import Image, ImageDraw  # type: ignore
 
     base = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     draw = ImageDraw.Draw(base)
     margin = max(4, int(round(min(width, height) * 0.028)))
     max_text_w = max(16, width - margin * 2 - 12)
-    fsize = max(10, int(round(min(width, height) * 0.022)))
+    min_gb_px = max(10, int(round(min(width, height) * 0.05)))
+    fsize = font_size_px if font_size_px is not None else min_gb_px
     for size in range(fsize, 7, -1):
         font = _find_cjk_font(size)
         bb = draw.textbbox((0, 0), label, font=font)
@@ -403,6 +412,9 @@ def render_ai_disclosure_badge(
         bb = draw.textbbox((0, 0), label, font=font)
         tw, th = bb[2] - bb[0], bb[3] - bb[1]
 
+    if fsize < min_gb_px:
+        import sys as _sys
+        print(f"[WARN] AI disclosure badge font shrunk to {fsize}px (< {min_gb_px}px GB 45438-2025 5% short-side floor) to fit label width", file=_sys.stderr)
     pad_x = max(5, int(round(fsize * 0.55)))
     pad_y = max(3, int(round(fsize * 0.30)))
     bw = tw + pad_x * 2
@@ -1072,7 +1084,7 @@ def assemble_film(
             "end_s": round(t_cursor + actual_seg_dur, 4),
             "duration_s": round(actual_seg_dur, 4),
             "refs": sh.get("refs") or [],
-            "allow_static_hold": bool((sh.get("post") or {}).get("allow_static_hold")),
+            "allow_static_hold": (sh.get("post") or {}).get("allow_static_hold"),
         })
         frame_cursor += frames
 
@@ -1104,14 +1116,20 @@ def assemble_film(
             width=w,
             height=h,
             position=disclosure["position"],
+            font_size_px=disclosure.get("font_size_px"),
         )
         video_badged = wdir / "video_only_disclosed.mp4"
+        disc_dur = disclosure.get("duration_s")
+        if disc_dur is not None and disc_dur < total_dur:
+            ov_filter = f"[0:v][1:v]overlay=0:0:enable='between(t,0,{disc_dur:.3f})':shortest=1[vout]"
+        else:
+            ov_filter = "[0:v][1:v]overlay=0:0:shortest=1[vout]"
         subprocess.run(
             [
                 ffmpeg_bin, "-y", "-v", "error",
                 "-i", str(video_only),
                 "-loop", "1", "-framerate", str(target_fps), "-i", str(badge_png),
-                "-filter_complex", "[0:v][1:v]overlay=0:0:shortest=1[vout]",
+                "-filter_complex", ov_filter,
                 "-map", "[vout]", "-frames:v", str(frame_cursor),
                 "-c:v", "libx264", "-preset", encode_preset, "-crf", str(encode_crf),
                 "-pix_fmt", "yuv420p", "-r", str(target_fps), "-an", str(video_badged),

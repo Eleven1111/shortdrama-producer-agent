@@ -27,6 +27,10 @@ AI_NEG_PARALLEL_RE = re.compile(
     r"|\bit'?s\s+not\s+about\s+[^.,;!\n]{1,35}[,;.]?\s*it'?s\s+about\b",
     re.I,
 )
+DIALOGUE_SOFT_PARALLEL_RE = re.compile(
+    r"(?:不仅仅是|不仅是)[^，。；！？\n]{1,28}[，,]?\s*更是"
+)
+VALID_CONTENT_TYPES = ("drama", "ad", "branded_drama", "mood")
 
 AI_BUZZWORD_RE = re.compile(
     r"(?:深度挖掘|深入剖析|错综复杂|赋能|重塑|帷幕(?:缓缓)?拉开|暗流涌动|命运的齿轮|悄然转动)"
@@ -368,23 +372,72 @@ def extract_dialogue_lines(text: str) -> list[tuple[str, str]]:
     return [(spk, utt) for spk, _, utt in _extract_dialogue_entries(text)]
 
 
-def lint_script(text: str, *, mode: str = "generic") -> dict:
+def lint_script(text: str, *, mode: str = "generic", content_type: str | None = None) -> dict:
     """Return structured dict with errors, warnings, and metrics."""
     errors: list[str] = []
     warnings: list[str] = []
 
+    if content_type is None:
+        m_ct = re.search(r"(?m)^\s*#\s*content_type\s*[:：]\s*(\S+)\s*$", text, re.I)
+        hdr_ct = m_ct.group(1).strip().lower() if m_ct else ""
+        if hdr_ct in VALID_CONTENT_TYPES:
+            eff_content_type = hdr_ct
+        else:
+            eff_content_type = mode if mode in VALID_CONTENT_TYPES else "drama"
+    else:
+        eff_content_type = content_type.strip().lower()
+    if eff_content_type not in VALID_CONTENT_TYPES:
+        eff_content_type = "drama"
+
+    # Extract scenes early so dialogue vs non-dialogue checks stay cleanly separated
+    scenes = extract_scenes(text)
+    actions = "\n".join(line for scene in scenes for line in scene["actions"])
+    entries = [
+        (spk, tag, utt, is_vo)
+        for sc in scenes
+        for spk, tag, utt, is_vo in sc["dialogue"]
+    ]
+    dialogue_text_only = "\n".join(utt for _, _, utt, _ in entries)
+    non_dialogue_lines: list[str] = []
+    for raw_ln in text.splitlines():
+        st = raw_ln.strip()
+        if not st:
+            continue
+        m_d = DIALOGUE_LINE_RE.match(st)
+        if m_d and _strip_md_inline(m_d.group("speaker")).lower() not in META_PREFIXES:
+            continue
+        non_dialogue_lines.append(st)
+    non_dialogue_text = "\n".join(non_dialogue_lines)
+
     # 1. AI-ism blacklist
-    actions = "\n".join(line for scene in extract_scenes(text) for line in scene["actions"])
-    neg_hits = [m.group(0) for m in AI_NEG_PARALLEL_RE.finditer(text)
-                if not m.group(0).startswith("不是")]
+    hard_neg_hits: list[str] = []
+    soft_dlg_hits: list[str] = []
+    for m in AI_NEG_PARALLEL_RE.finditer(non_dialogue_text):
+        hit = m.group(0)
+        if not hit.startswith("不是"):
+            hard_neg_hits.append(hit)
+    for _, _, utt, is_vo in entries:
+        for m in AI_NEG_PARALLEL_RE.finditer(utt):
+            hit = m.group(0)
+            if hit.startswith("不是"):
+                continue
+            if not is_vo and DIALOGUE_SOFT_PARALLEL_RE.fullmatch(hit):
+                soft_dlg_hits.append(hit)
+            else:
+                hard_neg_hits.append(hit)
     advice = [m.group(0) for m in AI_NEG_PARALLEL_RE.finditer(actions)
               if m.group(0).startswith("不是")]
     if advice:
         warnings.append(f"动作行可改为正面描述：{advice[0]}")
-    if neg_hits:
-        uniq = " / ".join(dict.fromkeys(neg_hits[:4]))
+    if hard_neg_hits:
+        uniq = " / ".join(dict.fromkeys(hard_neg_hits[:4]))
         errors.append(
             f"命中 AI-ism 负向排比句式（`{uniq}`）—— 改写为具体动作或带潜台词的短对白"
+        )
+    if soft_dlg_hits:
+        uniq = " / ".join(dict.fromkeys(soft_dlg_hits[:4]))
+        warnings.append(
+            f"对白命中「不仅是…更是」排比提示（`{uniq}`）—— 请确认符合角色口语，不机械阻断"
         )
 
     buzz_hits = [m.group(0) for m in AI_BUZZWORD_RE.finditer(text)]
@@ -450,7 +503,6 @@ def lint_script(text: str, *, mode: str = "generic") -> dict:
         )
 
     # 4. Scene structure, UI crutches, dialogue & narration ratio
-    scenes = extract_scenes(text)
     scene_count = len(scenes)
     interactive_scene_count = sum(
         1 for sc in scenes if sc["in_scene_lines"] >= 2 and len(sc["in_scene_speakers"]) >= 2
@@ -459,22 +511,17 @@ def lint_script(text: str, *, mode: str = "generic") -> dict:
     ppt_scene_ratio = round(low_interaction_scenes / scene_count, 3) if scene_count else 0.0
     ui_popup_count = sum(len(sc["ui_popups"]) for sc in scenes)
 
-    if mode == "drama" and scene_count >= 5 and ppt_scene_ratio >= 0.70:
+    if mode == "drama" and eff_content_type == "drama" and scene_count >= 5 and ppt_scene_ratio >= 0.70:
         warnings.append(
             f"疑似 PPT 节点式碎片结构（{low_interaction_scenes}/{scene_count} 场缺少多回合对手戏）"
             "—— 合并过场为 3–5 场真正有冲突反转的戏剧场，禁止 1 镜 = 1 案情摘要"
         )
-    if mode == "drama" and ui_popup_count > 5:
+    if mode == "drama" and eff_content_type == "drama" and ui_popup_count > 5:
         warnings.append(
             f"过度依赖屏幕/文档 UI 标签推进剧情（检测到 {ui_popup_count} 处，建议 ≤5 处）"
             "—— 改用人物行动、道具状态与潜台词承载因果"
         )
 
-    entries = [
-        (spk, tag, utt, is_vo)
-        for sc in scenes
-        for spk, tag, utt, is_vo in sc["dialogue"]
-    ]
     dlg_lines = [(spk, utt) for spk, _, utt, _ in entries]
     if len(dlg_lines) >= 8 and len({u.strip() for _,u in dlg_lines}) <= len(dlg_lines) // 3:
         warnings.append("重复对白占比较高，请盲读并确认每次重复是否带来新的选择或后果")
@@ -501,10 +548,16 @@ def lint_script(text: str, *, mode: str = "generic") -> dict:
 
     narration_ratio = round(narration_cjk_chars / total_cjk_dlg, 3) if total_cjk_dlg else 0.0
     if total_cjk_dlg >= 40 and narration_ratio > 0.50:
-        errors.append(
-            f"剧情片旁白/画外音占比过高（{narration_cjk_chars}/{total_cjk_dlg} = {narration_ratio:.0%} > 50%），"
-            "退化为新闻解说稿 —— 压缩旁白，用戏内动作与对手戏承载信息"
-        )
+        if eff_content_type == "drama":
+            errors.append(
+                f"剧情片旁白/画外音占比过高（{narration_cjk_chars}/{total_cjk_dlg} = {narration_ratio:.0%} > 50%），"
+                "退化为新闻解说稿 —— 压缩旁白，用戏内动作与对手戏承载信息"
+            )
+        elif eff_content_type == "branded_drama":
+            warnings.append(
+                f"品牌短剧旁白/画外音占比较高（{narration_cjk_chars}/{total_cjk_dlg} = {narration_ratio:.0%} > 50%）"
+                "—— 建议压缩旁白，保留品牌与人物冲突对手戏"
+            )
 
     long_sentences: list[tuple[str, int]] = []
     for _, utt in dlg_lines:
@@ -537,9 +590,11 @@ def lint_script(text: str, *, mode: str = "generic") -> dict:
 
     return {
         "mode": mode,
+        "content_type": eff_content_type,
         "errors": errors,
         "warnings": warnings,
         "metrics": {
+            "content_type": eff_content_type,
             "scene_count": scene_count,
             "interactive_scene_count": interactive_scene_count,
             "ppt_scene_ratio": ppt_scene_ratio,
@@ -560,7 +615,8 @@ def lint_script(text: str, *, mode: str = "generic") -> dict:
 def main() -> int:
     ap = argparse.ArgumentParser(description="短剧/微短剧剧本确定性医生检查器")
     ap.add_argument("file", nargs="?", help="剧本文件路径；缺省读 stdin")
-    ap.add_argument("--mode", choices=["generic", "drama", "microdrama"], default="generic")
+    ap.add_argument("--mode", choices=["generic", "drama", "microdrama", "ad", "branded_drama", "mood"], default="generic")
+    ap.add_argument("--content-type", choices=list(VALID_CONTENT_TYPES), default=None)
     ap.add_argument("--strict", action="store_true", help="将 warning 也视为非零退出码")
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args()
@@ -573,7 +629,7 @@ def main() -> int:
         ap.print_help()
         return 1
 
-    res = lint_script(text, mode=a.mode)
+    res = lint_script(text, mode=a.mode, content_type=a.content_type)
     if a.json:
         print(json.dumps(res, ensure_ascii=False, indent=2))
     else:

@@ -1,6 +1,14 @@
-# 5.6 制片工具使用说明
+# 5.7 制片工具使用说明
 
 旧 Markdown 沿用手写提示词。新版按参考文件内容和生成参数计算缓存，镜号重排不强制重拍。旧视频和关键帧缓存键会失效一次，请先查看 plan 的 MISS 清单。不要自动重提所有旧项目。
+
+v5.7.0 新增：
+- **`content_type` 四分类**（`drama` / `ad` / `branded_drama` / `mood`）：`compile_manifest.py` 保留 `brand`、`objective`、`cta`、`claims`、`disclosures` 与落版 `role`；`script_lint.py` 仅对 `drama` 严格限制旁白 >50%，对白内 `不仅是…更是` 降为警告。
+- **商业广告包**（`packs/ad-creative/ad-creative-protocol.md` + `ad_gate.py`）：10 项商业简报校验、四目标路由矩阵、三道创意检验（换牌/删除/归因，含 `organic_share` 全片归因例外）及 3×2 概念矩阵（拒伪变体）。已接入 `preflight.py` 的 `script` 与 `pre-render` 阶段（支持 `--brief` / `--creative-tests`）。
+- **合规检查**（`scripts/compliance_check.py`）：核查宣称台账证据绑定与适用范围、高风险词转人工复核、GB 45438-2025 AI 标识（第 0 秒起、≥2s、字高 ≥ 短边 5%、含“生成”或“合成”字样）、种草带链接“广告”身份标注、微短剧发行提醒与海外市场规则（EU / US-NY）。规则标注 `verified_on` 核实日期，不替代法律意见。
+- **故事盲读校准与原创性**（`scripts/review_lab.py` + `scripts/prep_script_review.py`）：新增 10 对校准样本（`story-calibrate-export` / `story-calibrate-score`，≥9/10 方获放行权）、分段盲读与观众状态表、8 次续写原创性检查（命中 ≥3 次阻断）、≤30s 4 项最小故事标准及 `mood` 豁免。
+- **创意账本与投放回流**（`scripts/runs.py`）：新增 4 个废片原因（`incomprehensible` / `no_empathy` / `unclear_brand` / `unconvincing_claim`）、`import-delivery`（支持 JSON/JSONL/CSV 原子合并）和 `concept-report`（按目标比较；样本不足或少于 2 个概念输出 `winner: "未定"`）。
+- **连载双账本**（`packs/series/world_state_check.py`）：`project_meta.monetization` 改为必填四选一（`free_ad` / `paid_paywall` / `membership` / `branded_custom`）；🔥/💰 比例降为 `metrics.reference_notes`（`free_ad` 零付费告警）；新增 `suspense_debts` 悬念欠账表与防换标签重复检测。
 
 ## 可复现的离线检查
 
@@ -13,7 +21,7 @@ python3 scripts/render.py /tmp/drama-cases/cases.json --cap 2
 python3 scripts/runs.py --log .render/runs.jsonl report
 ```
 
-[十题说明](../benchmark/README.md)列出人工判定、计费回填和授权检索命令。每个实验单独指定固定的 --state 目录。十题各做五轮时，分别传入 --trial 1 到 --trial 5，保留同一目录。不要把不同项目混入同一组统计。构图图板不适用于真人身份验证。
+[二十题说明](../benchmark/README.md)列出人工判定、计费回填和授权检索命令（`--suite all|core|ad|story`，默认 20 题 = 原 10 题 `core` + 6 广告题 `ad` + 4 故事题 `story`）。每个实验单独指定固定的 --state 目录。每题各做五轮时，分别传入 --trial 1 到 --trial 5，保留同一目录。不要把不同项目混入同一组统计。构图图板不适用于真人身份验证。
 
 ## 编译
 
@@ -47,19 +55,19 @@ python3 scripts/render.py build/omni_jobs.json --state build/.render
 
 详见[预算、预留、断线恢复与成片归位](render.md)。默认仅离线估算授权上限。提交前先登记预留，断线后核对原任务，禁止重新创建队列。使用固定的项目目录和状态库。平台报价由 gflow 提交前核验。只有获准上传的内容可以用于生成。
 
-## 十题配对实验
+## 二十题配对实验
 
 以下步骤只编译和演练。使用空目录避免混入旧文件。运行时不要把脚本直投组误当成专业手写对照组。后者需在导出的 cases.json 中逐题补入经创作者确认的 prompt。
 
 ```sh
-python3 scripts/benchmark_compile.py --out /tmp/drama-bench
+python3 scripts/benchmark_compile.py --out /tmp/drama-bench --suite core
 python3 scripts/render.py /tmp/drama-bench/cases.json --quote --trial 1 --experiment raw
 python3 scripts/render.py /tmp/drama-bench/structured_jobs.json --quote --trial 1 --experiment structured
-python3 scripts/runs.py --log .render/runs.jsonl compare --backend omni-1.2-flash --baseline 5.6.0/raw --candidate 5.6.0/structured
+python3 scripts/runs.py --log .render/runs.jsonl compare --backend omni-1.2-flash --baseline 5.7.0/raw --candidate 5.7.0/structured --suite core
 python3 scripts/runs.py --log .render/runs.jsonl retrieval-eval
 ```
 
-十题画面描述是预先编写的英文改编，含一处跨场换装的 Omni 遮挡转场。各组都要保留原剧本与参考图。相同输入命中已有任务不会自动重拍。验收看 verified_five_each 和 matched，未满五十对不报提升率。独立生成、收据、实际使用权与审片人身份另行确认。详见[基线说明](../benchmark/README.md)。
+全部二十题含 10 道原 `core`、6 道商业广告 `ad` 与 4 道故事因果/反转/回收 `story`；不传 `--suite` 时默认运行全部 20 题（`verified_five_each` 与 `matched` 按所选套件 ×5 计算，如 `all=100`、`core=50`）。独立生成、收据、实际使用权与审片人身份另行确认。详见[基线说明](../benchmark/README.md)。
 
 ## 剪辑和审核
 

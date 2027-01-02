@@ -20,12 +20,16 @@ import subprocess
 import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
-if str(HERE) not in sys.path:
-    sys.path.insert(0, str(HERE))
+AD_CREATIVE_DIR = HERE.parent / "packs" / "ad-creative"
+for _p in (str(HERE), str(AD_CREATIVE_DIR)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
+import ad_gate  # noqa: E402
 import assemble
 import audit_evidence
 import common_io  # noqa: E402
+import compliance_check  # noqa: E402
 import edit_check  # noqa: E402
 import model_specs  # noqa: E402
 import prompt_compiler
@@ -153,13 +157,37 @@ def check_script_stage(
     script_text: str,
     *,
     mode: str = "drama",
+    content_type: str | None = None,
     silent_film: bool = False,
     manifest: dict | None = None,
     review_text: str | None = None,
+    blind_read: dict | None = None,
+    calibration: dict | None = None,
+    duration_s: float | None = None,
+    brief: dict | None = None,
+    creative_tests: dict | None = None,
+    base_dir: pathlib.Path | None = None,
 ) -> dict:
     """Validate Stage 2 independent screenplay (script.md)."""
-    lint_res = script_lint.lint_script(script_text, mode=mode)
-    errors = list(lint_res["errors"])
+    header_ct = ad_gate._parse_headers(script_text).get("content_type", "").strip().lower()
+    explicit_ct_errors: list[str] = []
+    if content_type is None and not ((manifest or {}).get("meta") or {}).get("content_type") and not (manifest or {}).get("content_type"):
+        if header_ct and header_ct not in compliance_check.VALID_CONTENT_TYPES:
+            explicit_ct_errors.append(
+                f"非法 # content_type: `{header_ct}`（允许：{', '.join(compliance_check.VALID_CONTENT_TYPES)}）"
+            )
+    eff_type = str(
+        content_type
+        or ((manifest or {}).get("meta") or {}).get("content_type")
+        or (manifest or {}).get("content_type")
+        or (header_ct if header_ct in compliance_check.VALID_CONTENT_TYPES else "")
+        or (mode if mode in compliance_check.VALID_CONTENT_TYPES else "drama")
+    ).strip().lower()
+    if eff_type not in compliance_check.VALID_CONTENT_TYPES:
+        eff_type = "drama"
+
+    lint_res = script_lint.lint_script(script_text, mode=mode, content_type=eff_type)
+    errors = list(explicit_ct_errors) + list(lint_res["errors"])
     warnings = list(lint_res["warnings"])
     metrics = dict(lint_res["metrics"])
 
@@ -169,17 +197,52 @@ def check_script_stage(
                 f"独立剧本 Stage 2 禁止混入 `{label}` —— 剧本只写分场/动作/中文台词/时间锚点，Prompt 留在 Stage 4"
             )
 
-    if not silent_film and lint_res["metrics"]["dialogue_lines"] == 0:
-        errors.append("未解析到任何有效台词行（Stage 2 剧本须含可读对白；纯默片请加 --silent-film）")
+    if not silent_film and eff_type != "mood" and lint_res["metrics"]["dialogue_lines"] == 0:
+        errors.append("未解析到任何有效台词行（Stage 2 剧本须含可读对白；纯默片请加 --silent-film 或将 content_type 设为 mood）")
 
     if manifest and isinstance(manifest.get("timeline_anchors"), list):
         errors.extend(check_calendar_anchors(manifest["timeline_anchors"]))
+
+    if eff_type in {"ad", "branded_drama"}:
+        ad_res = ad_gate.check_ad_script(
+            script_text,
+            brief=brief,
+            manifest=manifest,
+            creative_tests=creative_tests,
+            content_type=eff_type,
+        )
+        errors.extend(ad_res["errors"])
+        warnings.extend(ad_res["warnings"])
+        metrics["ad_gate"] = ad_res["metrics"]
+
+        comp_res = compliance_check.check_compliance(
+            manifest, script_text, stage="script", content_type=eff_type, base_dir=base_dir
+        )
+        errors.extend(comp_res["errors"])
+        warnings.extend(comp_res["warnings"])
+        metrics["compliance"] = {
+            "errors": len(comp_res["errors"]),
+            "warnings": len(comp_res["warnings"]),
+            "human_review_items": len(comp_res["human_review_items"]),
+        }
 
     if review_text is not None:
         r_res = prep_script_review.verify_review(script_text, review_text, require_pass=True)
         errors.extend(r_res["errors"])
         warnings.extend(r_res["warnings"])
         metrics["review_verification"] = r_res["metrics"]
+
+    if blind_read is not None and hasattr(prep_script_review, "verify_blind_read"):
+        b_res = prep_script_review.verify_blind_read(
+            script_text,
+            blind_read,
+            calibration=calibration,
+            duration_s=duration_s,
+            content_type=eff_type,
+        )
+        errors.extend(b_res["errors"])
+        warnings.extend(b_res["warnings"])
+        metrics["blind_read"] = b_res["metrics"]
 
     return {
         "stage": "script",
@@ -238,6 +301,8 @@ def check_prerender_stage(
     *,
     skip_file_check: bool = False,
     require_keyframes: bool = False,
+    brief: dict | None = None,
+    creative_tests: dict | None = None,
 ) -> dict:
     """Validate Stage 4 production_manifest.json before batch video rendering."""
     errors: list[str] = []
@@ -249,6 +314,7 @@ def check_prerender_stage(
 
     meta = manifest.get("meta") or {}
     medium = str(meta.get("medium") or "drama").lower()
+    content_type = str(meta.get("content_type") or manifest.get("content_type") or "drama").strip().lower()
     backend = str(meta.get("backend") or "flow").lower()
 
     durations = []
@@ -490,16 +556,51 @@ def check_prerender_stage(
             if not sp.is_file():
                 errors.append(f"Spot SFX {sid_c} 文件缺失: {s_file}")
 
+    # 6. Compliance & Ad-Creative gate check (AI disclosure statutory layer is separate from post.badge_overlay)
+    ad_gate_metrics = None
+    if content_type in {"ad", "branded_drama"}:
+        ad_res = ad_gate.check_ad_script(
+            "",
+            brief=brief,
+            manifest=manifest,
+            creative_tests=creative_tests,
+            content_type=content_type,
+        )
+        errors.extend(ad_res["errors"])
+        warnings.extend(ad_res["warnings"])
+        ad_gate_metrics = ad_res["metrics"]
+
+    compliance_metrics = None
+    if content_type in {"ad", "branded_drama"} or isinstance(manifest.get("compliance"), dict):
+        comp_res = compliance_check.check_compliance(
+            manifest,
+            stage="pre-render",
+            base_dir=manifest_dir,
+            content_type=content_type,
+            skip_file_check=skip_file_check,
+        )
+        errors.extend(comp_res["errors"])
+        warnings.extend(comp_res["warnings"])
+        compliance_metrics = {
+            "errors": len(comp_res["errors"]),
+            "warnings": len(comp_res["warnings"]),
+            "human_review_items": len(comp_res["human_review_items"]),
+            "verified_on": comp_res["verified_on"],
+        }
+
     return {
         "stage": "pre-render",
         "errors": errors,
         "warnings": warnings,
         "metrics": {
+            "content_type": content_type,
             "shots": len(shots),
             "voice_entries": len(voice_items),
             "asl_s": asl,
             "duration_std_s": dur_std,
             "push_ratio": push_ratio,
+            **({"ad_gate": ad_gate_metrics} if ad_gate_metrics is not None else {}),
+            **({"compliance": compliance_metrics} if compliance_metrics is not None else {}),
         },
     }
 
@@ -545,6 +646,7 @@ def check_deliver_stage(
     require_signed_review: bool = False,
     allow_legacy_verdict: bool = False,
     require_ai_disclosure: bool = False,
+    base_dir: pathlib.Path | None = None,
 ) -> dict:
     """Validate Stage 9 final delivery gate (PASS verdict + SHA256 + teardown == 0)."""
     errors: list[str] = []
@@ -655,31 +757,37 @@ def check_deliver_stage(
             ai_disclosure_verified = False
             errors.append("缺少 ffprobe，无法核验 AI 生成内容隐式标识元数据（需 format.tags.aigc_disclosure 或含 AIGC 的 comment）")
         else:
-            fproc = subprocess.run(
-                ["ffprobe", "-v", "error", "-print_format", "json", "-show_format", str(video_path)],
-                capture_output=True, text=True, check=False,
-            )
-            if fproc.returncode != 0:
-                ai_disclosure_verified = False
-                errors.append(f"ffprobe 读取交付成片格式元数据失败: {fproc.stderr.strip()}")
-            else:
-                try:
-                    raw_tags = (json.loads(fproc.stdout).get("format") or {}).get("tags") or {}
-                except ValueError:
-                    raw_tags = {}
-                tags = {str(k).lower(): str(v).strip() for k, v in raw_tags.items() if v is not None}
-                has_aigc_tag = False
-                raw_disc = tags.get("aigc_disclosure", "")
-                if raw_disc:
-                    try:
-                        disc_obj = json.loads(raw_disc)
-                        has_aigc_tag = isinstance(disc_obj, dict) and disc_obj.get("aigc") is True
-                    except ValueError:
-                        has_aigc_tag = False
-                has_aigc_comment = tags.get("comment", "").strip().lower().startswith("aigc:")
-                ai_disclosure_verified = has_aigc_tag or has_aigc_comment
-                if not ai_disclosure_verified:
-                    errors.append("缺少 AI 生成内容隐式标识元数据（需 format.tags.aigc_disclosure 合法 JSON 且 aigc=true，或 comment 以 AIGC: 开头）")
+            meta_ok, meta_err = compliance_check._check_video_aigc_metadata(video_path)
+            ai_disclosure_verified = meta_ok
+            if not meta_ok:
+                errors.append(meta_err)
+
+    content_type = str(((manifest or {}).get("meta") or {}).get("content_type") or (manifest or {}).get("content_type") or "drama").strip().lower()
+    if manifest and (content_type in {"ad", "branded_drama"} or isinstance(manifest.get("compliance"), dict)):
+        comp_res = compliance_check.check_compliance(
+            manifest,
+            stage="deliver",
+            video_path=video_path,
+            base_dir=base_dir or video_path.parent,
+            content_type=content_type,
+            require_ai_disclosure=require_ai_disclosure,
+        )
+        if ai_disclosure_verified is None and any(
+            f.get("rule_id") == "AI_DISCLOSURE_CN" and f.get("term") == "implicit_metadata"
+            for f in comp_res["findings"]
+        ):
+            ai_disclosure_verified = False
+        elif ai_disclosure_verified is None and (
+            content_type in {"ad", "branded_drama"}
+            or ((manifest.get("compliance") or {}).get("ai_disclosure") or {}).get("enabled") is True
+        ):
+            ai_disclosure_verified = not any("隐式标识" in e for e in comp_res["errors"])
+        for ce in comp_res["errors"]:
+            if ce not in errors:
+                errors.append(ce)
+        for cw in comp_res["warnings"]:
+            if cw not in warnings:
+                warnings.append(cw)
 
     return {
         "stage": "deliver",
@@ -706,6 +814,11 @@ def main() -> int:
     ap.add_argument("--stage", required=True, choices=["script", "pre-render", "deliver"])
     ap.add_argument("--script", help="显式指定 script.md 路径")
     ap.add_argument("--review", help="script 阶段独立双盲推敲审读报告路径（校验 100%% 逐句覆盖 + PASS + 0 阻断）")
+    ap.add_argument("--blind-read", help="script 阶段分段盲读结果 JSON 路径")
+    ap.add_argument("--calibration", help="script 阶段盲读校准证书 JSON 路径（>=9/10 获放行权）")
+    ap.add_argument("--duration-s", type=float, default=None, help="script 阶段目标片长（<=30s 启用最小故事标准）")
+    ap.add_argument("--brief", help="ad/branded_drama 一页商业简报 JSON 路径")
+    ap.add_argument("--creative-tests", help="ad/branded_drama 三道创意检验记录 JSON 路径")
     ap.add_argument("--manifest", help="显式指定 production_manifest.json 路径")
     ap.add_argument("--require-signed-review", action="store_true")
     ap.add_argument("--allow-legacy-verdict", action="store_true", help="显式放行无 physical_probes.json 的历史裁决")
@@ -717,7 +830,8 @@ def main() -> int:
     ap.add_argument("--signature", type=pathlib.Path, help="原始裁决 JSON 的 SHA256 分离签名")
     ap.add_argument("--video", help="deliver 阶段待交付 .mp4 路径")
     ap.add_argument("--verdict", help="deliver 阶段独立审片 audit_verdict.json 路径")
-    ap.add_argument("--mode", choices=["generic", "drama", "microdrama"], default="drama")
+    ap.add_argument("--mode", choices=["generic", "drama", "microdrama", "ad", "branded_drama", "mood"], default="drama")
+    ap.add_argument("--content-type", choices=list(compliance_check.VALID_CONTENT_TYPES), default=None)
     ap.add_argument("--silent-film", action="store_true", help="script 阶段允许零对白纯默片")
     ap.add_argument("--skip-file-check", action="store_true", help="pre-render 阶段跳过本地媒体文件存在性检查")
     ap.add_argument("--require-keyframes", action="store_true", help="pre-render 阶段强制核验 start_frame 文件已落盘")
@@ -732,6 +846,9 @@ def main() -> int:
         manifest_data = json.loads(mp.read_text(encoding="utf-8"))
         manifest_dir = mp.parent
 
+    brief_data = json.loads(pathlib.Path(args.brief).read_text(encoding="utf-8")) if args.brief else None
+    tests_data = json.loads(pathlib.Path(args.creative_tests).read_text(encoding="utf-8")) if args.creative_tests else None
+
     if args.stage == "script":
         sp = args.script or args.target
         if not sp:
@@ -743,12 +860,21 @@ def main() -> int:
             if args.review
             else None
         )
+        blind_data = json.loads(pathlib.Path(args.blind_read).read_text(encoding="utf-8")) if args.blind_read else None
+        cal_data = json.loads(pathlib.Path(args.calibration).read_text(encoding="utf-8")) if args.calibration else None
         res = check_script_stage(
             txt,
             mode=args.mode,
+            content_type=args.content_type,
             silent_film=args.silent_film,
             manifest=manifest_data,
             review_text=review_txt,
+            blind_read=blind_data,
+            calibration=cal_data,
+            duration_s=args.duration_s,
+            brief=brief_data,
+            creative_tests=tests_data,
+            base_dir=manifest_dir if args.manifest else pathlib.Path(sp).expanduser().resolve().parent,
         )
     elif args.stage == "pre-render":
         mp_raw = args.manifest or args.target
@@ -762,6 +888,8 @@ def main() -> int:
             mp.parent,
             skip_file_check=args.skip_file_check,
             require_keyframes=args.require_keyframes,
+            brief=brief_data,
+            creative_tests=tests_data,
         )
     else:
         vp_raw = args.video or args.target or (manifest_data.get("output_video") if manifest_data else None)
@@ -778,7 +906,8 @@ def main() -> int:
         res = check_deliver_stage(vp, ver, manifest=manifest_data, review_key=args.review_key,
                                   signature=args.signature, require_signed_review=args.require_signed_review,
                                   allow_legacy_verdict=args.allow_legacy_verdict,
-                                  require_ai_disclosure=args.require_ai_disclosure)
+                                  require_ai_disclosure=args.require_ai_disclosure,
+                                  base_dir=manifest_dir if args.manifest else vp.parent)
 
     try:
         rulebook.apply(res, advisory=args.advisory_craft, muted=args.mute_rule, log=args.rule_log)

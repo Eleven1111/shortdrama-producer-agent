@@ -1,4 +1,4 @@
-"""Compile all ten fixed scripts into real provider job files. Always offline."""
+"""Compile fixed benchmark scripts into real provider job files. Always offline."""
 import argparse
 import json
 from pathlib import Path
@@ -9,12 +9,12 @@ else:
     import runs, compile_manifest, flow_batch
 
 
-def build(out):
+def build(out, suite="all"):
     specs = json.loads((runs.BENCHMARK/"structured.json").read_bytes())
     tasks = []
     errors = []
     checked = 0
-    for case in runs.cases(out):
+    for case in runs.cases(out, suite=suite):
         name = case["case"]
         project = dict(meta={"aspect_ratio":"9:16", "backend":"flow"},
                        assets={"plate": {"path": "../"+case["ref"]}},
@@ -40,6 +40,8 @@ def build(out):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
-    report = build(parser.parse_args().out)
+    parser.add_argument("--suite", choices=runs.VALID_SUITES, default="all")
+    args = parser.parse_args()
+    report = build(args.out, suite=args.suite)
     print(json.dumps(report,ensure_ascii=False,indent=2))
     raise SystemExit(bool(report["errors"]))

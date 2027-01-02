@@ -1,6 +1,6 @@
 # shortdrama-producer-agent
 
-**给 AI 装上一套完整剧组：把一个点子变成电影级 AI 短剧与短片（v5.6.0）**
+**给 AI 装上一套完整剧组：把一个点子变成电影级 AI 短剧、商业广告与短片（v5.7.0）**
 
 用 AI 生成一条好看的 5 秒视频已经不难，但要把它做成一部**真正能看进去的短片或短剧**，几乎所有人都会踩进同一批坑：
 - **换脸与穿帮**：同一个角色切个镜头就换了人，手里拿的道具下一秒凭空消失；
@@ -9,11 +9,11 @@
 - **声音粗糙**：一首 BGM 从头循环到尾盖过对白，音效慢半拍，手机外放发闷或破音；
 - **盲抽烧额度**：不看节奏直接全片开渲，剪完才发现节奏拖沓或动作崩坏，返工烧光算力。
 
-短剧制片与本地质检工具，覆盖从剧本、分镜到合成和交付检查的 Stage 0–9。视频生成依赖外部服务，内容质量由人确认。详见 [逐项复核](docs/v5.6-audit.md)、[5.6 使用说明](docs/upgrade.md) 和 [十题基线](benchmark/README.md)。
+短剧制片与本地质检工具，覆盖从剧本、分镜到合成和交付检查的 Stage 0–9；v5.7.0 新增 `content_type` 四分类路由、10 对故事盲读校准与 8 次续写原创性检查、`packs/ad-creative/` 商业广告包、`scripts/compliance_check.py` 合规门禁、`runs.py` 创意账本投放回流、连载 `suspense_debts` 双账本与 20 题基准（core 10 + ad 6 + story 4）。视频生成依赖外部服务，内容质量由人确认。详见 [逐项复核](docs/v5.6-audit.md)、[5.7 使用说明](docs/upgrade.md) 和 [二十题基线](benchmark/README.md)。
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-5.6.0-blue.svg)](manifest.json)
-[![Corpus](https://img.shields.io/badge/corpus-14%20original%20%2B%201%2C062%20stats-green.svg)](packs/seedance-retrieval/seedance_corpus.jsonl.gz)
+[![Version](https://img.shields.io/badge/version-5.7.0-blue.svg)](manifest.json)
+[![Corpus](https://img.shields.io/badge/corpus-20%20original%20%2B%201%2C062%20stats-green.svg)](packs/seedance-retrieval/seedance_corpus.jsonl.gz)
 [![Dependencies](https://img.shields.io/badge/dependencies-python3%20stdlib%20%2B%20ffmpeg%2FPillow-brightgreen.svg)](scripts)
 [![CI](https://github.com/Eleven1111/shortdrama-producer-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/Eleven1111/shortdrama-producer-agent/actions/workflows/ci.yml)
 
@@ -78,9 +78,10 @@
 - **Kling 3.0 Omni / 4.0 · Wan 3.0 · Veo 3.1 (Flow) · Runway Gen-4.5 · Vidu Q2**
 
 **按需扩展包（`packs/`，用到哪类题材才加载，不占平时上下文）**：
-- `packs/series/`：60–100 集商业连载竖屏微短剧协议 + 五维世界状态账本校验器（`world_state_check.py`）。
+- `packs/ad-creative/`：商业广告与品牌短剧协议（10 项简报、四目标打法、三道创意检验、3×2 概念矩阵）+ `ad_gate.py`。
+- `packs/series/`：60–100 集商业连载竖屏微短剧协议 + 双账本校验器（`world_state_check.py`，变现模式必填、悬念欠账表、反伪标签重复检测）。
 - `packs/hk-craft/`：港式戏剧动力学（戏肉/权力反转/集尾卡点）与动作动能剪辑协议。
-- `packs/seedance-retrieval/`：14 条原创范式卡 + 1,062 条元数据派生结构统计与 SQLite FTS5 本地零依赖检索器（`seedance_search.py`）。
+- `packs/seedance-retrieval/`：20 条原创范式卡（14 短剧 + 6 商业广告）+ 1,062 条元数据派生结构统计与 SQLite FTS5 本地零依赖检索器（`seedance_search.py`）。
 
 ---
 
@@ -152,11 +153,11 @@ python3 scripts/preflight.py --stage deliver --manifest dist/demo/production_man
 ```text
 shortdrama-producer-agent/
 ├── SKILL.md & AGENTS.md          # 单源自动生成的 Agent 入口（SKILL.md ≤ 90 行）
-├── manifest.json                 # 包元数据与全量依赖清单（v5.6.0）
+├── manifest.json                 # 包元数据与全量依赖清单（v5.7.0）
 ├── install.sh                    # 跨终端安装脚本（支持 --link / --update）
 ├── scripts/                      # 剧本/连续性/方言/声线/点乐/预演/母带合成/审片与交付脚本
 ├── references/                   # 剧作、导演调度、视听连续性、配乐混音、后期审片与 4 份模型方言卡
-├── packs/                        # 按需扩展包：连载微短剧 series/ · 港片工艺 hk-craft/ · Seedance 检索
+├── packs/                        # 按需扩展包：商业广告 ad-creative/ · 连载微短剧 series/ · 港片工艺 hk-craft/ · Seedance 检索
 ├── docs/                         # 检索评测与扩展参考文档
 ├── tests/                        # 全量单元测试、负控变异测试与端到端 FFmpeg 合成测试
 ├── LICENSE                       # MIT License
@@ -169,7 +170,7 @@ shortdrama-producer-agent/
 
 ### What is `shortdrama-producer-agent`?
 
-**shortdrama-producer-agent (v5.6.0)** provides local production and QA tools. Rendering requires an external provider. The optional gflow runner defaults to dry-run. Delivery checks verify files and recorded evidence. A human must confirm content quality.
+**shortdrama-producer-agent (v5.7.0)** provides local production and QA tools for short dramas, commercial ads, branded microdramas, and mood shorts. Rendering requires an external provider. The optional gflow runner defaults to dry-run. Delivery checks verify files, compliance rules, and recorded evidence. A human must confirm content quality.
 
 ### How it works
 
@@ -180,7 +181,7 @@ shortdrama-producer-agent/
   3. **Shotlist, Spotting, 0-GPU Animatic & Keyframe Audit**: Track cross-scene continuity & exact screen numbers (`continuity_contract.py`), fit cut-aligned BPM & dialogue pockets (`score_spotting.py`), export HTML/EDL/FCPXML (`compile_manifest.py`), run aggregated Stage 4 checks (`pipeline.py run --stage 4`), render fast intermediates (`animatic.py --encoder auto` with VideoToolbox on macOS + parallel clips), and catch static defects before video rendering (`pipeline.py keyframe-audit` / `keyframe-verdict-check`).
   4. **Canary Pilot, Cached Batch Flow & Surgical Mastering**: Test the 2 riskiest shots before batch rendering; optionally run `pipeline.py probe`, `flow_batch.py lint/plan` (with `pipeline.py cache` content-hash hits), and parallel `flow_batch.py verify`. Assemble on an exact integer frame clock (`assemble.py`) with multi-cue scores, perceived-peak Spot SFX, smooth ramp ducking, 2.6 kHz dialogue-pocket EQ, Pillow captions/breath cards, optional isolated score-stem export, and EBU R128 loudness metering.
   5. **Parallel Blind Audit & Delivery Gate**: Build HD entity sheets, cut-point pairs, dialogue-sync checks, and EBU R128 + mono-fold phase probes in parallel (`audit_pack.py`, `dialogue_sync.py`); optionally shard large films across scenes (`pipeline.py scene-audit` / `scene-merge`), self-check verdicts (`pipeline.py verdict-check`), and verify timecoded independent approval, `SHA256`, and teardown (`preflight.py --stage deliver`).
-- **Opt-in Genre Packs (`packs/`)**: Vertical serialized microdrama (`packs/series/`), HK kinetic dramaturgy & editing (`packs/hk-craft/`), and offline Seedance pattern search (`packs/seedance-retrieval/`).
+- **Opt-in Genre Packs (`packs/`)**: Commercial ads & branded microdrama (`packs/ad-creative/`), vertical serialized microdrama with dual-ledger & mandatory monetization (`packs/series/`), HK kinetic dramaturgy & editing (`packs/hk-craft/`), and offline Seedance pattern search with 20 original cards (`packs/seedance-retrieval/`).
 
 ### Quick Start
 

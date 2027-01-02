@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import hashlib
 import json
 import math
@@ -14,18 +15,32 @@ from contextlib import contextmanager
 from pathlib import Path
 
 BENCHMARK = Path(__file__).resolve().parents[1] / "benchmark"
+VALID_SUITES = ("all", "core", "ad", "story")
 REASONS = ("identity_drift", "hand_or_prop", "wrong_action", "lip_sync",
-           "screen_text", "lighting_jump", "platform_block", "flat_performance")
+           "screen_text", "lighting_jump", "platform_block", "flat_performance",
+           "incomprehensible", "no_empathy", "unclear_brand", "unconvincing_claim")
+VALID_CONTENT_TYPES = ("drama", "ad", "branded_drama", "mood")
+VALID_OBJECTIVES = ("brand_memory", "conversion", "organic_share", "branded_drama")
+DELIVERY_NONNEG_KEYS = ("spend", "impressions", "views_2s", "views_6s", "conversions", "cpa", "shares", "sample_size")
+DELIVERY_RATIO_KEYS = ("retention_2s", "retention_6s")
+CREATIVE_META_KEYS = {"content_type", "concept_id", "hook_type", "brand_first_appear_s",
+                      "objective", "placement", "win_condition", "min_sample_size"}
 
 
-def cases(out=None):
+def cases(out=None, suite="all"):
+    if suite not in VALID_SUITES:
+        raise ValueError("invalid suite: " + str(suite))
     data = json.loads((BENCHMARK / "cases.json").read_text(encoding="utf-8"))
     if out:
         out = Path(out)
         out.mkdir(parents=True, exist_ok=True)
-    if len(data) != 10 or len({c["case"] for c in data}) != 10:
-        raise ValueError("expected ten distinct benchmark cases")
-    for case in data:
+    if len(data) != 20 or len({c["case"] for c in data}) != 20:
+        raise ValueError("expected twenty distinct benchmark cases")
+    suite_counts = Counter(c.get("suite") for c in data)
+    if suite_counts["core"] != 10 or suite_counts["ad"] != 6 or suite_counts["story"] != 4:
+        raise ValueError(f"unexpected suite counts: {dict(suite_counts)}")
+    selected = data if suite == "all" else [c for c in data if c.get("suite") == suite]
+    for case in selected:
         if hashlib.sha256(case["script"].encode()).hexdigest() != case["script_sha"]:
             raise ValueError("changed benchmark script: " + case["case"])
         plate = (BENCHMARK / case["ref"]).read_bytes()
@@ -34,12 +49,29 @@ def cases(out=None):
         if out:
             (out / case["ref"]).write_bytes(plate)
     if out:
-        (out / "cases.json").write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-    return data
+        (out / "cases.json").write_text(json.dumps(selected, ensure_ascii=False, indent=2), encoding="utf-8")
+    return selected
 
 
 def number(value):
     return type(value) in (int, float) and math.isfinite(value) and value >= 0
+
+
+def _validate_delivery(delivery):
+    if not isinstance(delivery, dict):
+        raise ValueError("invalid delivery")
+    for key in DELIVERY_NONNEG_KEYS:
+        if key in delivery and delivery[key] is not None and not number(delivery[key]):
+            raise ValueError("invalid delivery." + key)
+    for key in DELIVERY_RATIO_KEYS:
+        if key in delivery and delivery[key] is not None:
+            v = delivery[key]
+            if not number(v) or v > 1:
+                raise ValueError("invalid delivery." + key)
+    if "brand_lift" in delivery and delivery["brand_lift"] is not None:
+        v = delivery["brand_lift"]
+        if type(v) not in (int, float) or not math.isfinite(v):
+            raise ValueError("invalid delivery.brand_lift")
 
 
 def validate(row):
@@ -62,6 +94,26 @@ def validate(row):
     for key in ("situation", "difficulty", "prompt", "result", "strategy"):
         if key in row and not isinstance(row[key], str):
             raise ValueError("invalid " + key)
+    # Optional backward-compatible creative ledger fields
+    if "content_type" in row and row["content_type"] is not None and row["content_type"] not in VALID_CONTENT_TYPES:
+        raise ValueError("invalid content_type")
+    if "objective" in row and row["objective"] is not None and row["objective"] not in VALID_OBJECTIVES:
+        raise ValueError("invalid objective")
+    for key in ("concept_id", "hook_type", "placement"):
+        if key in row and row[key] is not None and (not isinstance(row[key], str) or not row[key].strip()):
+            raise ValueError("invalid " + key)
+    if "brand_first_appear_s" in row and row["brand_first_appear_s"] is not None and not number(row["brand_first_appear_s"]):
+        raise ValueError("invalid brand_first_appear_s")
+    if "win_condition" in row and row["win_condition"] is not None:
+        wc = row["win_condition"]
+        if not ((isinstance(wc, str) and wc.strip()) or (isinstance(wc, dict) and wc)):
+            raise ValueError("invalid win_condition")
+    if "min_sample_size" in row and row["min_sample_size"] is not None:
+        ms = row["min_sample_size"]
+        if type(ms) is not int or ms <= 0:
+            raise ValueError("invalid min_sample_size")
+    if "delivery" in row and row["delivery"] is not None:
+        _validate_delivery(row["delivery"])
     accepted, reason, span = (row.get(k) for k in ("accepted", "reject_reason", "used_range_s"))
     if row.get("media_id") is not None and not isinstance(row["media_id"], str):
         raise ValueError("invalid media_id")
@@ -145,7 +197,7 @@ def append_run(path, record):
 
 
 def review(path, run_id, reviewer, human_s, accept=None, reject=None, metadata=None):
-    allowed = {"situation", "difficulty", "prompt", "ref_types", "rights", "strategy", "cost"}
+    allowed = {"situation", "difficulty", "prompt", "ref_types", "rights", "strategy", "cost"} | CREATIVE_META_KEYS
     if metadata is not None and (not isinstance(metadata, dict) or not metadata.keys() <= allowed):
         raise ValueError("invalid review metadata")
     if not number(human_s) or (accept is None) == (reject is None):
@@ -211,9 +263,10 @@ def verified_trials(batch, fixed):
     return verified
 
 
-def report(rows, backend=None):
+def report(rows, backend=None, suite="all"):
     selected = [r for r in rows if not backend or r["backend"] == backend]
-    fixed = {c["case"]: c for c in cases()}
+    fixed = {c["case"]: c for c in cases(suite=suite)}
+    expected = len(fixed) * 5
     groups = defaultdict(list)
     for r in selected:
         groups[r["backend"], r["rules_version"]].append(r)
@@ -225,17 +278,19 @@ def report(rows, backend=None):
         trials = {name: sorted(i for key, i in verified if key == name) for name in fixed}
         coverage.append(dict(backend=model, rules_version=version, reviewed_by_case=counts,
                              five_each=min(counts.values()) >= 5, metrics=metrics(batch),
-                             verified_trials=trials, verified_five_each=len(verified) == 50,
+                             verified_trials=trials, verified_five_each=len(verified) == expected,
                              benchmark_metrics=metrics(list(verified.values())),
                              unverified_benchmark_rows=sum(r["case"] in fixed for r in batch)-len(verified)))
     return dict(metrics=metrics(selected), coverage=coverage, required_cases=list(fixed),
+                suite=suite,
                 production_metrics=metrics([r for r in selected if r["case"] not in fixed]))
 
 
-def compare(rows, backend, baseline, candidate):
+def compare(rows, backend, baseline, candidate, suite="all"):
     if baseline == candidate:
         raise ValueError("choose two different rules versions")
-    fixed = {c["case"]: c for c in cases()}
+    fixed = {c["case"]: c for c in cases(suite=suite)}
+    expected = len(fixed) * 5
     a, b = [verified_trials([r for r in rows if r["backend"] == backend and
                              r["rules_version"] == version], fixed) for version in (baseline, candidate)]
     slots = sorted(a.keys() & b.keys())
@@ -243,12 +298,12 @@ def compare(rows, backend, baseline, candidate):
     matched = [slot for slot in slots if b[slot].get("media_id") not in shared_media and
                all(a[slot].get(k) == b[slot].get(k) for k in ("aspect", "resolution", "seed"))]
     delta = sum(int(b[s]["accepted"]) - int(a[s]["accepted"]) for s in matched)
-    complete = len(matched) == 50
-    return dict(backend=backend, baseline=baseline, candidate=candidate, matched=len(matched),
+    complete = len(matched) == expected
+    return dict(backend=backend, suite=suite, baseline=baseline, candidate=candidate, matched=len(matched),
                 unmatched=[[name, i] for name in fixed for i in range(1, 6) if (name, i) not in matched],
                 baseline_metrics=metrics([a[s] for s in matched]),
                 candidate_metrics=metrics([b[s] for s in matched]),
-                acceptance_rate_delta=delta/50 if complete else None,
+                acceptance_rate_delta=delta/expected if complete else None,
                 observed_no_drop=delta >= 0 if complete else None)
 
 
@@ -330,16 +385,246 @@ def retrieval_eval(rows, backend=None, labels=None):
     return result
 
 
+def _parse_num(val, key, allow_negative=False):
+    if val is None or (isinstance(val, str) and not val.strip()):
+        return None
+    try:
+        num = float(val) if not isinstance(val, (int, float)) or isinstance(val, bool) else val
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"invalid numeric value for {key}: {val!r}") from exc
+    if not math.isfinite(num) or (not allow_negative and num < 0):
+        raise ValueError(f"invalid numeric value for {key}: {val!r}")
+    return int(num) if float(num).is_integer() and key in {"impressions", "views_2s", "views_6s", "conversions", "shares", "sample_size"} else num
+
+
+def _load_delivery_records(source):
+    if isinstance(source, list):
+        return source
+    p = Path(source)
+    if p.suffix.lower() == ".csv":
+        with p.open("r", encoding="utf-8", newline="") as f:
+            return list(csv.DictReader(f))
+    if p.suffix.lower() == ".jsonl":
+        return [json.loads(ln) for ln in p.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    data = json.loads(p.read_text(encoding="utf-8"))
+    if isinstance(data, list):
+        return data
+    if isinstance(data, dict) and isinstance(data.get("records"), list):
+        return data["records"]
+    raise ValueError("delivery file must be a JSON array, {records: [...]}, JSONL, or CSV")
+
+
+def _normalize_delivery_record(rec):
+    if not isinstance(rec, dict):
+        raise ValueError("delivery record must be an object")
+    run_id = str(rec.get("run_id") or "").strip()
+    if not run_id:
+        raise ValueError("delivery record missing run_id")
+    src = rec.get("delivery") if isinstance(rec.get("delivery"), dict) else rec
+    dlv = {}
+    for key in DELIVERY_NONNEG_KEYS:
+        if key in src:
+            val = _parse_num(src[key], key)
+            if val is not None:
+                dlv[key] = val
+    for key in DELIVERY_RATIO_KEYS:
+        if key in src:
+            val = _parse_num(src[key], key)
+            if val is not None:
+                if val > 1:
+                    raise ValueError(f"invalid {key}: {val!r} (> 1)")
+                dlv[key] = val
+    if "brand_lift" in src:
+        val = _parse_num(src["brand_lift"], "brand_lift", allow_negative=True)
+        if val is not None:
+            dlv["brand_lift"] = val
+
+    imp = dlv.get("impressions")
+    if imp and imp > 0:
+        if "retention_2s" not in dlv and "views_2s" in dlv:
+            dlv["retention_2s"] = dlv["views_2s"] / imp
+        if "retention_6s" not in dlv and "views_6s" in dlv:
+            dlv["retention_6s"] = dlv["views_6s"] / imp
+        if "sample_size" not in dlv:
+            dlv["sample_size"] = int(imp)
+    if "cpa" not in dlv and dlv.get("spend") is not None and dlv.get("conversions", 0) > 0:
+        dlv["cpa"] = dlv["spend"] / dlv["conversions"]
+
+    extra = {}
+    for key in CREATIVE_META_KEYS:
+        if key in rec and rec[key] is not None and rec[key] != "":
+            val = rec[key]
+            if key == "brand_first_appear_s":
+                val = _parse_num(val, key)
+            elif key == "min_sample_size":
+                num = _parse_num(val, key)
+                if num is None or float(num) <= 0 or not float(num).is_integer():
+                    raise ValueError(f"invalid min_sample_size: {val!r}")
+                val = int(num)
+            extra[key] = val
+    _validate_delivery(dlv)
+    return run_id, dlv, extra
+
+
+def import_delivery(path, records_or_file):
+    """Atomically merge delivery metrics into runs.jsonl by run_id."""
+    raw_records = _load_delivery_records(records_or_file)
+    parsed = [_normalize_delivery_record(r) for r in raw_records]
+    with edit(path) as rows:
+        index = {r["run_id"]: r for r in rows}
+        updated_ids = []
+        for run_id, dlv, extra in parsed:
+            if run_id not in index:
+                raise ValueError(f"unknown run_id in delivery import: {run_id}")
+            row = index[run_id]
+            for k, v in extra.items():
+                row[k] = v
+            merged = dict(row.get("delivery") or {})
+            merged.update(dlv)
+            row["delivery"] = merged
+            validate(row)
+            updated_ids.append(run_id)
+    return {"updated": len(updated_ids), "run_ids": updated_ids}
+
+
+def concept_report(rows, *, objective=None, min_sample=1000):
+    """Compare creative concepts by objective; refuses to pick a winner when sample < min_sample."""
+    if objective is not None and objective not in VALID_OBJECTIVES:
+        raise ValueError("invalid objective: " + str(objective))
+    if type(min_sample) is not int or min_sample <= 0:
+        raise ValueError("min_sample must be a positive integer")
+
+    scoped = [r for r in rows if r.get("concept_id")]
+    if objective is not None:
+        scoped = [r for r in scoped if r.get("objective") == objective]
+
+    objectives_seen = sorted({r.get("objective") for r in scoped if r.get("objective")})
+    if objective is None and len(objectives_seen) > 1:
+        return {
+            "status": "undecided",
+            "winner": "未定",
+            "objective": None,
+            "objectives_seen": objectives_seen,
+            "reason": "存在多个商业目标，请使用 --objective 分别比较",
+            "concepts": [],
+        }
+
+    eff_obj = objective or (objectives_seen[0] if objectives_seen else None)
+    grouped = defaultdict(list)
+    for r in scoped:
+        grouped[r["concept_id"]].append(r)
+
+    summaries = []
+    for cid, batch in sorted(grouped.items()):
+        dlv_rows = [r["delivery"] for r in batch if isinstance(r.get("delivery"), dict)]
+        spend = sum(d.get("spend", 0) for d in dlv_rows)
+        impressions = sum(d.get("impressions", 0) for d in dlv_rows)
+        conversions = sum(d.get("conversions", 0) for d in dlv_rows)
+        shares = sum(d.get("shares", 0) for d in dlv_rows)
+        sample_size = sum(
+            d["sample_size"] if d.get("sample_size") is not None else d.get("impressions", 0)
+            for d in dlv_rows
+        )
+        eff_min = max(min_sample, *(r.get("min_sample_size") or 0 for r in batch))
+        v2_rows = [d for d in dlv_rows if d.get("views_2s") is not None and d.get("impressions")]
+        v6_rows = [d for d in dlv_rows if d.get("views_6s") is not None and d.get("impressions")]
+        ret2_vals = [d["retention_2s"] for d in dlv_rows if d.get("retention_2s") is not None]
+        ret6_vals = [d["retention_6s"] for d in dlv_rows if d.get("retention_6s") is not None]
+        lift_vals = [d["brand_lift"] for d in dlv_rows if d.get("brand_lift") is not None]
+        cpa_vals = [d["cpa"] for d in dlv_rows if d.get("cpa") is not None]
+        bf_vals = [r["brand_first_appear_s"] for r in batch if r.get("brand_first_appear_s") is not None]
+
+        ret2 = (sum(d["views_2s"] for d in v2_rows) / sum(d["impressions"] for d in v2_rows)) if v2_rows else (sum(ret2_vals) / len(ret2_vals) if ret2_vals else None)
+        ret6 = (sum(d["views_6s"] for d in v6_rows) / sum(d["impressions"] for d in v6_rows)) if v6_rows else (sum(ret6_vals) / len(ret6_vals) if ret6_vals else None)
+        cpa = (spend / conversions) if (spend > 0 and conversions > 0) else (sum(cpa_vals) / len(cpa_vals) if cpa_vals else None)
+        conv_rate = (conversions / impressions) if impressions > 0 else None
+        share_rate = (shares / impressions) if impressions > 0 else None
+        brand_lift = (sum(lift_vals) / len(lift_vals)) if lift_vals else None
+        summaries.append({
+            "concept_id": cid,
+            "runs": len(batch),
+            "delivery_rows": len(dlv_rows),
+            "hook_types": sorted({r["hook_type"] for r in batch if r.get("hook_type")}),
+            "sample_size": sample_size,
+            "effective_min_sample": eff_min,
+            "sufficient_sample": bool(dlv_rows) and sample_size >= eff_min,
+            "spend": spend,
+            "impressions": impressions,
+            "conversions": conversions,
+            "shares": shares,
+            "cpa": round(cpa, 4) if cpa is not None else None,
+            "conversion_rate": round(conv_rate, 6) if conv_rate is not None else None,
+            "retention_2s": round(ret2, 4) if ret2 is not None else None,
+            "retention_6s": round(ret6, 4) if ret6 is not None else None,
+            "brand_lift": round(brand_lift, 4) if brand_lift is not None else None,
+            "share_rate": round(share_rate, 6) if share_rate is not None else None,
+            "avg_brand_first_appear_s": round(sum(bf_vals) / len(bf_vals), 2) if bf_vals else None,
+            "win_conditions": [r["win_condition"] for r in batch if r.get("win_condition") is not None],
+        })
+
+    with_dlv = [s for s in summaries if s["delivery_rows"] > 0]
+    if len(with_dlv) < 2 or not all(s["sufficient_sample"] for s in with_dlv):
+        return {
+            "status": "undecided",
+            "winner": "未定",
+            "objective": eff_obj,
+            "reason": "样本不足或少于 2 个可比概念，维持未定，不总结规律",
+            "concepts": summaries,
+        }
+
+    # Select objective-appropriate metric (NEVER completion_rate for conversion)
+    metric_key = None
+    lower_is_better = False
+    if eff_obj == "conversion":
+        if all(s["cpa"] is not None for s in with_dlv):
+            metric_key, lower_is_better = "cpa", True
+        else:
+            metric_key = "conversion_rate"
+    elif eff_obj == "brand_memory":
+        metric_key = "brand_lift"
+    elif eff_obj == "organic_share":
+        metric_key = "share_rate"
+    elif eff_obj == "branded_drama":
+        metric_key = "brand_lift" if all(s["brand_lift"] is not None for s in with_dlv) else "retention_6s"
+    else:
+        metric_key = "brand_lift" if all(s["brand_lift"] is not None for s in with_dlv) else "retention_6s"
+
+    if any(s[metric_key] is None for s in with_dlv):
+        return {
+            "status": "undecided",
+            "winner": "未定",
+            "objective": eff_obj,
+            "primary_metric": metric_key,
+            "reason": f"缺少可比主指标 `{metric_key}`，维持未定，不总结规律",
+            "concepts": summaries,
+        }
+
+    best = (min if lower_is_better else max)(with_dlv, key=lambda s: s[metric_key])
+    return {
+        "status": "decided",
+        "winner": best["concept_id"],
+        "objective": eff_obj,
+        "primary_metric": metric_key,
+        "note": "仅代表本批投放样本观测结果，不构成通用爆款公式",
+        "concepts": summaries,
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--log", type=Path, default=Path("runs.jsonl"))
     sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("cases").add_argument("--out", type=Path)
+    p_cases = sub.add_parser("cases")
+    p_cases.add_argument("--out", type=Path)
+    p_cases.add_argument("--suite", choices=VALID_SUITES, default="all")
     sub.add_parser("record").add_argument("file", type=Path)
-    sub.add_parser("report").add_argument("--backend")
+    p_rep = sub.add_parser("report")
+    p_rep.add_argument("--backend")
+    p_rep.add_argument("--suite", choices=VALID_SUITES, default="all")
     p = sub.add_parser("compare")
     for name in ("backend", "baseline", "candidate"):
         p.add_argument("--" + name, required=True)
+    p.add_argument("--suite", choices=VALID_SUITES, default="all")
     p = sub.add_parser("retrieval-eval")
     p.add_argument("--backend")
     p.add_argument("--labels", type=Path)
@@ -355,22 +640,30 @@ def main():
     p.add_argument("--situation", required=True)
     p.add_argument("--difficulty", required=True)
     p.add_argument("--backend")
+    sub.add_parser("import-delivery").add_argument("file", type=Path)
+    p = sub.add_parser("concept-report")
+    p.add_argument("--objective", choices=VALID_OBJECTIVES)
+    p.add_argument("--min-sample", type=int, default=1000)
     a = parser.parse_args()
     try:
         if a.command == "cases":
-            result = cases(a.out)
+            result = cases(a.out, suite=a.suite)
         elif a.command == "record":
             result = {"added": append_run(a.log, json.loads(a.file.read_text(encoding="utf-8")))}
         elif a.command == "review":
             metadata = json.loads(a.metadata.read_text(encoding="utf-8")) if a.metadata else None
             result = review(a.log, a.run_id, a.reviewer, a.human_s, a.accept, a.reject, metadata)
         elif a.command == "compare":
-            result = compare(read_runs(a.log), a.backend, a.baseline, a.candidate)
+            result = compare(read_runs(a.log), a.backend, a.baseline, a.candidate, suite=a.suite)
         elif a.command == "retrieval-eval":
             labels = json.loads(a.labels.read_text(encoding="utf-8")) if a.labels else None
             result = retrieval_eval(read_runs(a.log), a.backend, labels)
         elif a.command == "report":
-            result = report(read_runs(a.log), a.backend)
+            result = report(read_runs(a.log), a.backend, suite=a.suite)
+        elif a.command == "import-delivery":
+            result = import_delivery(a.log, a.file)
+        elif a.command == "concept-report":
+            result = concept_report(read_runs(a.log), objective=a.objective, min_sample=a.min_sample)
         else:
             result = search(read_runs(a.log), a.situation, a.difficulty, a.backend)
     except (ValueError, OSError) as exc:

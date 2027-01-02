@@ -10,7 +10,8 @@
     "refs_sha": [
       "016b201fa8a8152d201dfb053241e42e140a35e4d6ff5bc77893b4232a58af81"
     ],
-    "script_sha": "7303b57af3f02ee34ee868b4efbf3a0cbb1c38ab626f414dd87efd66eefb053b"
+    "script_sha": "7303b57af3f02ee34ee868b4efbf3a0cbb1c38ab626f414dd87efd66eefb053b",
+    "suite": "core"
   },
   {
     "case": "emotion_cu",
@@ -23,7 +24,8 @@
     "refs_sha": [
       "8b5aa8c0376df8e92c1ba65dddb3d2f1b1cceaf99184f9da9ddbfe9352dfed4b"
     ],
-    "script_sha": "33fcfef2ed83d4eae790dfcbbe03bdf852636534a9689f4550def9c32253fc11"
+    "script_sha": "33fcfef2ed83d4eae790dfcbbe03bdf852636534a9689f4550def9c32253fc11",
+    "suite": "core"
   },
   {
     "case": "handoff",
@@ -36,7 +38,8 @@
     "refs_sha": [
       "5d1f8f66985f3dbc678d0e2fcc1638c98b2a6b9374dcb0d568b1e6bb3a1189f1"
     ],
-    "script_sha": "300201f8e8c848e0493459b3713d7c329390146f1a4bc0a957267afac56b5397"
+    "script_sha": "300201f8e8c848e0493459b3713d7c329390146f1a4bc0a957267afac56b5397",
+    "suite": "core"
   },
   {
     "case": "hands",
@@ -49,7 +52,8 @@
     "refs_sha": [
       "e1f0b4b5013dc27d1e6c49b676e26c9ee71ef8b8bf35c4de8f3222df80fa7e6f"
     ],
-    "script_sha": "3b883d3f4a213109b5583ec7fa1fe6f51537c9c55156b2be6f4b0f98bdedf958"
+    "script_sha": "3b883d3f4a213109b5583ec7fa1fe6f51537c9c55156b2be6f4b0f98bdedf958",
+    "suite": "core"
   },
   {
     "case": "chase",
@@ -62,7 +66,8 @@
     "refs_sha": [
       "2d23cb9f034235bb415947964efd52c4596cb1e3e7cee5287c7a2c9863ba60f7"
     ],
-    "script_sha": "0ea5b5caf916aa0f925eb1dd32af7830c6e0c5b10c9693c38f32e16f6084367f"
+    "script_sha": "0ea5b5caf916aa0f925eb1dd32af7830c6e0c5b10c9693c38f32e16f6084367f",
+    "suite": "core"
   },
   {
     "case": "rain_night",
@@ -75,7 +80,8 @@
     "refs_sha": [
       "af99c2d80847ba40060d9c57dc319f4b586ef7776a3283b6c77e87a884073890"
     ],
-    "script_sha": "6a4b7aa3ffe206d52f0d9bf9954cd2008c0fba27ce1bf3fe962bdd39aa950394"
+    "script_sha": "6a4b7aa3ffe206d52f0d9bf9954cd2008c0fba27ce1bf3fe962bdd39aa950394",
+    "suite": "core"
   },
   {
     "case": "crowd",
@@ -88,7 +94,8 @@
     "refs_sha": [
       "103dddd206b8a4370f3bbda553bfb16f3551e66185f0bde657d7c97d66a910b8"
     ],
-    "script_sha": "cf70e30005bf3c9d5aedb1275da087b9ff25a239031e4426f35c049869538555"
+    "script_sha": "cf70e30005bf3c9d5aedb1275da087b9ff25a239031e4426f35c049869538555",
+    "suite": "core"
   },
   {
     "case": "animation",
@@ -101,7 +108,8 @@
     "refs_sha": [
       "3277de6c9f6743bde412eab70e4db2124ac611a091942ad2b0733338eb6424cd"
     ],
-    "script_sha": "f780ef5b26bf8d2b60084a9a02911624af16b324aeffc1602eb1c62b5b633f15"
+    "script_sha": "f780ef5b26bf8d2b60084a9a02911624af16b324aeffc1602eb1c62b5b633f15",
+    "suite": "core"
   },
   {
     "case": "costume",
@@ -114,7 +122,8 @@
     "refs_sha": [
       "5e61a714390f56489a4ae230536c9bd35fae1309589a0efcfda4bbb9b912020e"
     ],
-    "script_sha": "49a69e0afb96374e6ca0db6da22228eee5a724bf2b87d957a30f2fbc54ea22c9"
+    "script_sha": "49a69e0afb96374e6ca0db6da22228eee5a724bf2b87d957a30f2fbc54ea22c9",
+    "suite": "core"
   },
   {
     "case": "product",
@@ -127,6 +136,147 @@
     "refs_sha": [
       "792d97b0c86ff7e229c22b853884ff82c935c595fd9798ecf5629aaaf18091ca"
     ],
-    "script_sha": "b1fc81e4085eb12f5ab00154d55da8cf05073473b0a73159f58fe3794f39cee0"
+    "script_sha": "b1fc81e4085eb12f5ab00154d55da8cf05073473b0a73159f58fe3794f39cee0",
+    "suite": "core"
+  },
+  {
+    "case": "ad_coffee_memory",
+    "suite": "ad",
+    "shot": "shot_01",
+    "situation": "咖啡品牌记忆",
+    "difficulty": "品牌线索",
+    "script": "清晨木台前，咖啡师递出印有双环纹的暖杯，两声清脆短音响起，通勤者接过轻抿后肩头放松。",
+    "duration_s": 6,
+    "ref": "ad_coffee_memory.png",
+    "refs_sha": [
+      "b44ae76cbc51378ca482c9aaaeef3e683e1bea5d5e9c6ddaf4abab9b89dbf113"
+    ],
+    "script_sha": "8ae8d326a1b1e802e54cf1d650212bbffab4277b35a0af7756b3f2ab5b6cb498"
+  },
+  {
+    "case": "ad_skincare_proof",
+    "suite": "ad",
+    "shot": "shot_01",
+    "situation": "护肤洁面实证",
+    "difficulty": "卖点证明",
+    "script": "洗手台前，女子起绵密泡沫轻揉脸颊，清水冲净后用指腹轻按确认不紧绷，旁置琥珀色洁面瓶。",
+    "duration_s": 6,
+    "ref": "ad_skincare_proof.png",
+    "refs_sha": [
+      "006c78318def019bdaa16d9f472d6612b159049e20a80480605d001779fc38ad"
+    ],
+    "script_sha": "35a65ca92e39e7285574cb267e55874ffeefcc065130a9eb4bb7d79e219021de"
+  },
+  {
+    "case": "ad_talking_head_demo",
+    "suite": "ad",
+    "shot": "shot_01",
+    "situation": "口播带货演示",
+    "difficulty": "口型与实测",
+    "script": "桌面对比托盘前，蓝衣主播举起干燥试纸面向镜头陈述测试条件，右手轻点左侧样本展示差异。",
+    "duration_s": 6,
+    "ref": "ad_talking_head_demo.png",
+    "refs_sha": [
+      "ee000eb5c37b8a4c6c813221d1b82e1fbaf994be53b32793f7783e180efc0ec4"
+    ],
+    "script_sha": "19b3417d2444c01b81a3f9c9f56bdb2e4ee947ae5b3291c312d337645e34a8a5"
+  },
+  {
+    "case": "ad_beverage_share",
+    "suite": "ad",
+    "shot": "shot_01",
+    "situation": "饮品反转分享",
+    "difficulty": "品牌后置",
+    "script": "茶水间里两人争抢最后一瓶冰饮，实习生拉开冰箱露出整箱气泡罐，笑递每人一罐后品牌才露出。",
+    "duration_s": 6,
+    "ref": "ad_beverage_share.png",
+    "refs_sha": [
+      "c440764381d4810b848d297b0e502c554a8901cb97afa0e839f0a81748664b6b"
+    ],
+    "script_sha": "583685f9866b22c0db1cc0fa4ba22f99e55448ec3c7c430a497da5b6ff70f9bf"
+  },
+  {
+    "case": "ad_appliance_hook",
+    "suite": "ad",
+    "shot": "shot_01",
+    "situation": "小家电双开场",
+    "difficulty": "卖点视觉化",
+    "script": "清晨厨房台面，白色静音研磨机启动，旁边分贝表指针稳停绿区，咖啡粉均匀落入玻璃杯。",
+    "duration_s": 6,
+    "ref": "ad_appliance_hook.png",
+    "refs_sha": [
+      "a099253c37487ab9ff07aff5690893ecd9760661269a11aa1485f96ae626c4ed"
+    ],
+    "script_sha": "a4a3fc126a9388b3e0f6bafdfcb0af2a4204b2402fdeda5a3c16d96b17069615"
+  },
+  {
+    "case": "ad_branded_drama_prop",
+    "suite": "ad",
+    "shot": "shot_01",
+    "situation": "品牌短剧道具",
+    "difficulty": "剧情功能",
+    "script": "咖啡泼洒满桌，红衣人从浸湿包中抽出防水笔记册，抬手抹干水渍后完整条款救下谈判。",
+    "duration_s": 6,
+    "ref": "ad_branded_drama_prop.png",
+    "refs_sha": [
+      "9b149678f9d8385938390fb21f59cb0aee266c1b6d75941c8438825993b2d627"
+    ],
+    "script_sha": "6f96ae32bae23c5eab94f2b3178af4d58448887a4a6543d376e4052750640559"
+  },
+  {
+    "case": "story_causal_choice",
+    "suite": "story",
+    "shot": "shot_01",
+    "situation": "因果两难选择",
+    "difficulty": "选择可见性",
+    "script": "铁桌两端摆着红章借据与旧钥匙，短发女子盯着门外阴影，片刻后把借据推向火盆、握紧钥匙。",
+    "duration_s": 6,
+    "ref": "story_causal_choice.png",
+    "refs_sha": [
+      "d05325bc8ee509070951fbfe59ed7c8d7224b4b2685280647d206ab260f3ca5f"
+    ],
+    "script_sha": "4dac45a926f1025f2a6911180cf31168eea498c50b13c94a365d2710a4efbe64"
+  },
+  {
+    "case": "story_silent_betrayal",
+    "suite": "story",
+    "shot": "shot_01",
+    "situation": "无声背叛信息差",
+    "difficulty": "眼神与前景",
+    "script": "蓝衣人微笑递过热茶，前景玻璃倒影却清晰照出他反手藏进袖口的备用门卡。",
+    "duration_s": 6,
+    "ref": "story_silent_betrayal.png",
+    "refs_sha": [
+      "9d708936ad962b0bf4e9f8fe68609129bb57970f2d93422b4766e16d852f3ea5"
+    ],
+    "script_sha": "063c54d37f67dff76a766e678dbbd32c749d9f8c5a91e67b6c78e0a1839da444"
+  },
+  {
+    "case": "story_30s_reversal",
+    "suite": "story",
+    "shot": "shot_01",
+    "situation": "短片反转兑现",
+    "difficulty": "预期打破",
+    "script": "红衣人得意推开金库空箱，镜头一转，蓝色收件单贴在箱内底面，墙角报警红灯亮起。",
+    "duration_s": 6,
+    "ref": "story_30s_reversal.png",
+    "refs_sha": [
+      "fce443b60dfc3fc82f59e7bab1eb4edc7ae606841501ecbe3d9b13d5dee0e059"
+    ],
+    "script_sha": "fcffbd2c7527d63222b4c6e9644cce7b9a3ac3e7a418dfe97048ce9b7426e06f"
+  },
+  {
+    "case": "story_object_payoff",
+    "suite": "story",
+    "shot": "shot_01",
+    "situation": "道具终场回收",
+    "difficulty": "伏笔兑现",
+    "script": "暗光木桌上，失准的银色音叉轻敲杯沿发出走音嗡鸣，桌旁老人抬眸停笔，神色骤然松动。",
+    "duration_s": 6,
+    "ref": "story_object_payoff.png",
+    "refs_sha": [
+      "93bbdd6315739dd780a40a9cf42fe67a4b31309e153a1a7b21344d031542e624"
+    ],
+    "script_sha": "266e3f5c5159135236522308b02b1f4945264842d00344a42f14636ef912bb5c"
   }
 ]

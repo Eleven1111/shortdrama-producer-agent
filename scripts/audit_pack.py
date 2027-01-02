@@ -299,27 +299,62 @@ def _build_grid_sheet(tiles: list[tuple[str, pathlib.Path]], out_png: pathlib.Pa
     return str(out_png)
 
 
+_AD_HOLD_ROLES = {"end_card", "packshot", "cta_card", "落版"}
+
+
 def _segments_from_inputs(
     video_dur: float,
     manifest: dict | None,
     ledger: dict | None,
 ) -> tuple[list[dict], list[float], list[tuple[float, float]], list[tuple[float, float]], list[tuple[float, float]]]:
+    content_type = str(
+        ((manifest or {}).get("meta") or {}).get("content_type")
+        or (manifest or {}).get("content_type")
+        or "drama"
+    ).strip().lower()
+    shot_meta_by_id = {
+        str(sh.get("id")): sh
+        for sh in ((manifest or {}).get("shots") or [])
+        if isinstance(sh, dict) and sh.get("id")
+    }
+
+    def _collect_hold_wins(segs: list[dict]) -> list[tuple[float, float]]:
+        wins: list[tuple[float, float]] = []
+        last_idx = len(segs) - 1
+        for idx, s in enumerate(segs):
+            sid = str(s.get("id") or "")
+            sh = shot_meta_by_id.get(sid) or {}
+            post = sh.get("post") if isinstance(sh.get("post"), dict) else {}
+            role = str(s.get("role") or sh.get("role") or post.get("role") or "").strip().lower()
+            explicit_flag = s.get("allow_static_hold")
+            if explicit_flag is None:
+                explicit_flag = post.get("allow_static_hold")
+            if explicit_flag is False:
+                continue
+            is_declared = bool(explicit_flag)
+            is_ad_role = content_type in {"ad", "branded_drama"} and role in _AD_HOLD_ROLES
+            seg_dur = float(s.get("duration_s", float(s["end_s"]) - float(s["start_s"])))
+            is_ad_tail = (
+                content_type in {"ad", "branded_drama"}
+                and idx == last_idx
+                and s.get("kind", "shot") == "shot"
+                and seg_dur <= 4.0
+            )
+            if is_declared or is_ad_role or is_ad_tail:
+                wins.append((float(s["start_s"]), float(s["end_s"])))
+        return wins
+
     if ledger and isinstance(ledger.get("segments"), list) and ledger["segments"]:
         segs = ledger["segments"]
         cuts = [float(c) for c in (ledger.get("cuts") or [])]
         card_wins = [(float(a), float(b)) for a, b in (ledger.get("card_windows") or [])]
         sil_wins = [(float(a), float(b)) for a, b in (ledger.get("silence_windows") or [])]
-        hold_wins = [
-            (float(s["start_s"]), float(s["end_s"]))
-            for s in segs
-            if s.get("allow_static_hold")
-        ]
+        hold_wins = _collect_hold_wins(segs)
         return segs, cuts, card_wins, sil_wins, hold_wins
 
     segs: list[dict] = []
     cuts: list[float] = []
     card_wins = []
-    hold_wins = []
     if manifest and isinstance(manifest.get("shots"), list) and manifest["shots"]:
         t = 0.0
         for idx, sh in enumerate(manifest["shots"]):
@@ -334,15 +369,14 @@ def _segments_from_inputs(
                 "end_s": round(t + dur, 4),
                 "duration_s": round(dur, 4),
                 "refs": sh.get("refs") or [],
-                "allow_static_hold": bool(post.get("allow_static_hold")),
+                "allow_static_hold": post.get("allow_static_hold"),
+                "role": sh.get("role") or post.get("role"),
             }
             segs.append(seg)
-            if seg["allow_static_hold"]:
-                hold_wins.append((seg["start_s"], seg["end_s"]))
             t += dur
             if idx < len(manifest["shots"]) - 1:
                 cuts.append(round(t, 4))
-        return segs, cuts, card_wins, [], hold_wins
+        return segs, cuts, card_wins, [], _collect_hold_wins(segs)
 
     # Fallback: 8 uniform time buckets
     n = 8
@@ -595,9 +629,15 @@ def generate_audit_pack(
         cut_manifest = [_build_cut(j) for j in cut_jobs]
     (cuts_dir / "cut_audit_index.json").write_text(json.dumps(cut_manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
+    content_type = str(
+        ((manifest or {}).get("meta") or {}).get("content_type")
+        or (manifest or {}).get("content_type")
+        or "drama"
+    ).strip().lower()
     probes = {
         "video": str(video_path),
         "video_sha256": sha,
+        "content_type": content_type,
         "media": media,
         "ledger_verified": bool(ledger and manifest and ledger.get("manifest_sha256") and ledger.get("frame_count")),
         "manifest_hash": audit_evidence.manifest_hash(manifest),
@@ -659,6 +699,7 @@ def generate_audit_pack(
 - continuity 核对同一时空回切时的站位、姿态和物件归属。逐条 state_序号 回看对应片段，逐帧查交互和数值变化。expected 是声明，须对照画面、台词和字卡。
 - sound 复听终版混音，逐条 native_序号 单听 cut_review.native_audio 的 file 再听同位置混音，检查残留语音、串音与重复拟音。识别无结果也要听。
 - lips_N 在对应角色窗口核对发音、停顿、微笑、遮挡与跟踪身份，记录 MM:SS 和具体观察。相对漂移为正表示声音滞后。dialogue_sync 逐条复核配音样本与字幕、可见口型。偏差只度量配音与排程，inconclusive 必须人工复听。picture 检查构图、遮挡和画面缺陷。
+- **效果终审项**：剧情必填 `story_causal_recall`（因果复述）、`story_dropoff`（想停位置与原因）、`story_payoff`（欠账兑现）；品牌短剧另须填 `ad_brand_attribution`（品牌归因）；广告必填 `ad_brand_attribution`（遮尾品牌归因）、`ad_claim_visual_proof`（主张视觉实证）；氛围片必填 `mood_experience`（观看体验）。禁用“看着还行”等敷衍评语。
 - 无法确认时保留 PENDING。CRITICAL 必须修复后重跑。只有独立审片完成才填写 independent_auditor=true。核实 teardown 中 active_gpu_sessions 和 active_autopilot_jobs 的实数。
 
 ## 裁决输出格式（写入 `audit_verdict.json`）

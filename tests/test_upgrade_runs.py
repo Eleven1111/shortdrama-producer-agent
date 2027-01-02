@@ -22,7 +22,8 @@ class RunsTest(unittest.TestCase):
 
     def test_coverage_separates_versions_and_checks_references(self):
         fixed = runs.cases(self.path.parent)
-        self.assertEqual(len({c["case"] for c in fixed}), 10)
+        self.assertEqual(len({c["case"] for c in fixed}), 20)
+        self.assertEqual(len(runs.cases(suite="core")), 10)
         rows = [sample(f"{c['case']}-{i}", case=c["case"], refs_sha=c["refs_sha"],
                        accepted=True, reviewer="A", used_range_s=[0, 2]) for c in fixed for i in range(5)]
         self.assertTrue(runs.report(rows)["coverage"][0]["five_each"])
