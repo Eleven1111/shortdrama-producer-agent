@@ -35,6 +35,11 @@ EDIT_LINE = re.compile(r"^#\s*edit\s*[:：]\s*(.*)$", re.IGNORECASE)
 DRAMA_LINE = re.compile(r"^#\s*drama\s*[:：]\s*(.*)$", re.IGNORECASE)
 SOUND_BED_LINE = re.compile(r"^#\s*sound_bed\s*[:：]\s*(.*)$", re.IGNORECASE)
 LIGHTING_BIBLE_LINE = re.compile(r"^#\s*lighting_bible\s*[:：]\s*(.*)$", re.IGNORECASE)
+CONTENT_TYPE_LINE = re.compile(r"^#\s*content_type\s*[:：]\s*(.*)$", re.IGNORECASE)
+BRAND_LINE = re.compile(r"^#\s*brand\s*[:：]\s*(.*)$", re.IGNORECASE)
+OBJECTIVE_LINE = re.compile(r"^#\s*objective\s*[:：]\s*(.*)$", re.IGNORECASE)
+CTA_LINE = re.compile(r"^#\s*cta\s*[:：]\s*(.*)$", re.IGNORECASE)
+VALID_CONTENT_TYPES = {"drama", "ad", "branded_drama", "mood"}
 DUR_RE = re.compile(r"\bduration\s*[:：]\s*(\d+(?:\.\d+)?)", re.IGNORECASE)
 RATIO_RE = re.compile(r"\b(16:9|9:16|21:9|1:1|4:3|3:4)\b")
 ANCHOR_RE = re.compile(r"<<<([^<>]+)>>>")
@@ -96,10 +101,11 @@ def _sec_to_fcpxml_time(seconds: float, fps: int = 24) -> str:
     return f"{frames}/{fps}s"
 
 
-def parse_project_meta(text: str) -> tuple[dict, dict]:
-    """提取文件顶部的全局 `# sound_bed:` 与 `# lighting_bible:` 声明。"""
+def parse_project_meta(text: str) -> tuple[dict, dict, dict]:
+    """提取文件顶部的全局 `# sound_bed:`、`# lighting_bible:` 及商业/类型声明。"""
     sound_bed: dict = {}
     lighting_bible: dict = {}
+    project_extra: dict = {}
     for raw in text.splitlines():
         line = raw.strip()
         if m := SOUND_BED_LINE.match(line):
@@ -108,7 +114,15 @@ def parse_project_meta(text: str) -> tuple[dict, dict]:
         elif m := LIGHTING_BIBLE_LINE.match(line):
             parsed = _parse_kv_or_json(m.group(1))
             lighting_bible.update(parsed if parsed else {"desc": m.group(1).strip()})
-    return sound_bed, lighting_bible
+        elif m := CONTENT_TYPE_LINE.match(line):
+            project_extra["content_type"] = m.group(1).strip().lower()
+        elif m := BRAND_LINE.match(line):
+            project_extra["brand"] = m.group(1).strip()
+        elif m := OBJECTIVE_LINE.match(line):
+            project_extra["objective"] = m.group(1).strip()
+        elif m := CTA_LINE.match(line):
+            project_extra["cta"] = m.group(1).strip()
+    return sound_bed, lighting_bible, project_extra
 
 
 def _parse_cast_items(raw_val: str) -> list[str]:
@@ -144,7 +158,14 @@ def parse_blocks(text: str) -> list[dict]:
 
     for raw in lines:
         stripped = raw.strip()
-        if SOUND_BED_LINE.match(stripped) or LIGHTING_BIBLE_LINE.match(stripped):
+        if (
+            SOUND_BED_LINE.match(stripped)
+            or LIGHTING_BIBLE_LINE.match(stripped)
+            or CONTENT_TYPE_LINE.match(stripped)
+            or BRAND_LINE.match(stripped)
+            or OBJECTIVE_LINE.match(stripped)
+            or CTA_LINE.match(stripped)
+        ):
             continue
         m = SHOT_HDR.match(stripped)
         if m:
@@ -164,7 +185,7 @@ def parse_blocks(text: str) -> list[dict]:
                         "audio_post_lap", "speed", "camera", "camera_move",
                         "start_frame", "silence_bed", "interstitial_before", "interstitial",
                         "refs", "sfx_gain", "keep_native_sfx_gain", "fade_out",
-                        "badge_overlay", "silence_cut_offset", "allow_static_hold",
+                        "badge_overlay", "silence_cut_offset", "allow_static_hold", "role",
                     }
                 },
                 "drama": {},
@@ -203,7 +224,14 @@ def parse_blocks(text: str) -> list[dict]:
         single_cast_explicit = False
         for ln in lines:
             st = ln.strip()
-            if SOUND_BED_LINE.match(st) or LIGHTING_BIBLE_LINE.match(st):
+            if (
+                SOUND_BED_LINE.match(st)
+                or LIGHTING_BIBLE_LINE.match(st)
+                or CONTENT_TYPE_LINE.match(st)
+                or BRAND_LINE.match(st)
+                or OBJECTIVE_LINE.match(st)
+                or CTA_LINE.match(st)
+            ):
                 continue
             if em := EDIT_LINE.match(st):
                 single_meta.append(st)
@@ -283,7 +311,7 @@ def parse_blocks(text: str) -> list[dict]:
         sfx_gain = float(edit.get("keep_native_sfx_gain") or edit.get("sfx_gain") or 0.0)
         fade_out = float(edit.get("fade_out") or 0.0)
         badge_overlay = bool(edit.get("badge_overlay"))
-        allow_static_hold = bool(edit.get("allow_static_hold"))
+        allow_static_hold = bool(edit["allow_static_hold"]) if "allow_static_hold" in edit else None
         silence_cut_offset = (
             float(edit["silence_cut_offset"])
             if edit.get("silence_cut_offset") is not None
@@ -320,6 +348,8 @@ def parse_blocks(text: str) -> list[dict]:
             "silence_cut_offset": silence_cut_offset,
         }
 
+        if "role" in edit and edit["role"]:
+            post_cfg["role"] = str(edit["role"]).strip().lower()
         for key in ("reason", "target_duration_s"):
             if key in edit:
                 editorial[key] = edit[key]
@@ -622,7 +652,7 @@ def compile_bundle(
     fps: int = 24,
     sidecar: dict | None = None,
 ) -> dict:
-    sound_bed, lighting_bible = parse_project_meta(src_text)
+    sound_bed, lighting_bible, project_extra = parse_project_meta(src_text)
     shots = parse_blocks(src_text)
     if not shots:
         raise ValueError("空输入：未解析到任何 prompt")
@@ -640,7 +670,7 @@ def compile_bundle(
                 "start_frame", "end_frame", "refs", "dialogue", "camera",
                 "video_file", "backend", "model", "mode", "resolution",
                 "negative", "negative_prompt", "negativePrompt", "characters",
-                "aspect_ratio",
+                "aspect_ratio", "role",
             ):
                 if k in ov:
                     sh[k] = ov[k]
@@ -648,6 +678,8 @@ def compile_bundle(
                         sh["aspect_ratio_explicit"] = True
                     elif k == "characters":
                         sh["cast_explicit"] = True
+                    elif k == "role":
+                        sh["post"]["role"] = str(ov[k]).strip().lower()
             spec = ov.get("structured", ov if isinstance(ov.get("subject"), list) else None)
             if spec is not None:
                 if not isinstance(spec, dict):
@@ -683,11 +715,28 @@ def compile_bundle(
     seedance_jobs = []
     all_txt_chunks = []
 
-    eff_meta = sc.get("meta") or {
+    eff_meta = dict(sc.get("meta") or {
         "aspect_ratio": shots[0]["aspect_ratio"],
         "medium": "drama",
         "backend": "flow",
-    }
+    })
+    raw_content_type = (
+        eff_meta.get("content_type")
+        or sc.get("content_type")
+        or project_extra.get("content_type")
+        or "drama"
+    )
+    eff_content_type = str(raw_content_type).strip().lower()
+    if eff_content_type not in VALID_CONTENT_TYPES:
+        raise ValueError(
+            f"content_type 非法: `{raw_content_type}`（允许: {sorted(VALID_CONTENT_TYPES)}）"
+        )
+    if (
+        "content_type" in eff_meta
+        or "content_type" in sc
+        or "content_type" in project_extra
+    ):
+        eff_meta["content_type"] = eff_content_type
     meta_ratio = str(eff_meta.get("aspect_ratio") or "").strip()
     if meta_ratio:
         for s in shots:
@@ -822,6 +871,7 @@ def compile_bundle(
                 if key in s
             },
             **({"characters": s["characters"]} if (s.get("characters") or s.get("cast_explicit")) else {}),
+            **({"role": s["role"]} if "role" in s else {}),
             "editorial": s["editorial"],
             "drama": s["drama"] or None,
         }
@@ -871,6 +921,46 @@ def compile_bundle(
         (out_dir / "seedance_jobs.json").write_text(
             json.dumps(seedance_jobs, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
         )
+    commercial: dict = {}
+    for src_key in ("ad_brief", "commercial"):
+        if isinstance(sc.get(src_key), dict):
+            commercial.update(sc[src_key])
+    for k in ("brand", "objective", "cta"):
+        if k in project_extra and k not in commercial:
+            commercial[k] = project_extra[k]
+    for k in (
+        "brand", "objective", "cta", "claims", "placement",
+        "audience_situation", "concept_id", "hook_type",
+        "ad_format", "has_shopping_link", "shopping_link",
+    ):
+        if k in sc and sc[k] is not None:
+            commercial[k] = sc[k]
+
+    compliance: dict = {}
+    if isinstance(sc.get("compliance"), dict):
+        compliance.update(sc["compliance"])
+    if "disclosures" in sc and sc["disclosures"] is not None and "disclosures" not in compliance:
+        compliance["disclosures"] = sc["disclosures"]
+    if "ai_disclosure" in sc and isinstance(sc["ai_disclosure"], dict) and "ai_disclosure" not in compliance:
+        compliance["ai_disclosure"] = sc["ai_disclosure"]
+    if "claims" in sc and isinstance(sc["claims"], list) and "claims" not in compliance:
+        compliance["claims"] = sc["claims"]
+    for ck in ("has_shopping_link", "ad_format", "markets", "microdrama_filing", "require_ai_disclosure", "ai_generated", "has_synthetic_performer", "synthetic_performer_disclosure"):
+        if ck in sc and sc[ck] is not None and ck not in compliance:
+            compliance[ck] = sc[ck]
+
+    if commercial:
+        manifest["commercial"] = commercial
+    if compliance:
+        manifest["compliance"] = compliance
+    for top_k in ("brand", "objective", "cta", "claims", "disclosures"):
+        if top_k in sc and sc[top_k] is not None:
+            manifest[top_k] = sc[top_k]
+        elif top_k in project_extra:
+            manifest[top_k] = project_extra[top_k]
+    if "content_type" in eff_meta:
+        manifest["content_type"] = eff_meta["content_type"]
+
     if "timeline" in sc:
         manifest["timeline"] = sc["timeline"]
     (out_dir / "production_manifest.json").write_text(

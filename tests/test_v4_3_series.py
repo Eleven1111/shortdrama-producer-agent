@@ -34,7 +34,7 @@ def test_script_lint_clean_microdrama_passes():
 
 
 def test_script_lint_catches_ai_ism_unfilmable_and_bleaching():
-    bad = """△ 林昭内心十分愤怒，心里盘算着复仇计划，这是一场错综复杂的较量。
+    bad = """△ 林昭内心十分愤怒，心里盘算着复仇计划，这是一场错综复杂的较量。这并非意外，而是蓄谋。
 反派（突然痛哭）：“这份遗产不仅仅是财富，更是权力的象征！我错了，我不该这么做！”
 这告诉我们，真正的强者终将赢得尊严。
 """
@@ -42,6 +42,7 @@ def test_script_lint_catches_ai_ism_unfilmable_and_bleaching():
     errs = "\n".join(res["errors"])
     warns = "\n".join(res["warnings"])
     assert "负向排比" in errs
+    assert "不仅是…更是" in warns
     assert "不可拍心理活动" in errs
     assert "鸡汤式主题升华" in errs
     assert "咨询体" in warns
