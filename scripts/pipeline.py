@@ -471,6 +471,9 @@ def shard_audit_pack(
     probes_sha = _sha256_file(probes_path)
 
     assigned_global = ["viewer", "editing", "continuity", "sound", "picture"]
+    for ek in ("story_causal_recall", "story_dropoff", "story_payoff", "ad_brand_attribution", "ad_claim_visual_proof", "mood_experience"):
+        if ek in req_keys:
+            assigned_global.append(ek)
     if "cut_decisions" in req_keys:
         assigned_global.append("cut_decisions")
     if "dialogue_sync" in req_keys:

@@ -52,6 +52,13 @@ def review_cut(manifest, segments, fps):
 
 def required_checks(probes):
     keys = ["viewer", "editing", "continuity", "sound", "picture"]
+    ctype = str(probes.get("content_type") or "drama").strip().lower()
+    if ctype == "ad":
+        keys.extend(["ad_brand_attribution", "ad_claim_visual_proof"])
+    elif ctype == "mood":
+        keys.append("mood_experience")
+    else:
+        keys.extend(["story_causal_recall", "story_dropoff", "story_payoff"])
     cut = probes["cut_review"]
     keys.extend(f"native_{s['index']}" for s in cut.get("native_audio", []))
     keys.extend(f"state_{s['index']}" for s in cut.get("state_checks", []))
@@ -71,6 +78,13 @@ def verdict_template(probes, path):
             "independent_auditor": False, "verdict": "PENDING", "critical_count": 0,
             "evidence": {key: "" for key in required_checks(probes)},
             "repair_tier": "none", "defects": []}
+
+
+_LOW_EFFORT_EVIDENCE_RE = re.compile(
+    r"^(?:看着还行|还行|不错|挺好|可以|没问题|通过|合格|正常|无异常|ok|good|fine|pass|looks\s*good)+$",
+    re.I,
+)
+_EFFECT_KEYS_PREFIXES = ("viewer", "story_", "ad_", "mood_")
 
 
 def verify_evidence(verdict, directory, sha, manifest):
@@ -103,8 +117,14 @@ def verify_evidence(verdict, directory, sha, manifest):
     for key in required_checks(probes):
         note = evidence.get(key)
         match = re.search(r"(?<!\d)(\d+):([0-5]\d)(?!\d)", note) if isinstance(note, str) else None
-        if not match or len(note.replace(match[0], "").strip()) < 4 or note.strip() in seen:
+        if not match:
             errors.append(f"缺少 {key} 独立复核证据，需片中 MM:SS 和具体观察")
+            continue
+        body = note.replace(match[0], "").strip()
+        compact = re.sub(r"[\s，。！？；：、,.!?;:\"'“”‘’()（）\[\]【】—\-·`]+", "", body)
+        min_len = 8 if (key == "viewer" or key.startswith(_EFFECT_KEYS_PREFIXES)) else 4
+        if len(compact) < min_len or _LOW_EFFORT_EVIDENCE_RE.match(compact) or note.strip() in seen:
+            errors.append(f"缺少 {key} 独立复核证据，需片中 MM:SS 和具体观察（禁敷衍短评如“看着还行”）")
             continue
         duration = probes.get("media", {}).get("duration_s")
         second = int(match[1]) * 60 + int(match[2])

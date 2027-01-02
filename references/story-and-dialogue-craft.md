@@ -98,6 +98,11 @@
      ```
    - `exit=0` 后锁定 `script_locked`，下游 Stage 4 禁止私自改词或删台词。
 
+### 4.2 观众状态表、分段盲读校准与原创性检查（v5.7）
+- **观众状态表（替代自评标签）**：预检包 `§5` 要求每拍填写 `知道 / 期待 / 在乎 / 变化 / 欠账`；三项都没变的拍必须删除或合并。
+- **分段盲读与先考再用**：用 `python3 scripts/prep_script_review.py prep-blind script.md --out blind_pack.json` 剥离大纲与意图，读者逐段回答四题（发生了什么 / 接下来会怎样 / 你在乎谁 / 还想看吗）。先用 `python3 scripts/review_lab.py story-calibrate-export` 导出 10 对打乱剧本（倒序/缺选择/零冲突/不兑现），读者得分 **`>=9/10`**（随机达到概率约 1%）才获放行权（`blocking_authority: true`）；否则 `verify-blind` 仅作建议（`advisory`），不拦人。研究显示模型评分平均偏高约 0.38 分，重要项目定稿前至少找 3 位目标受众看预演。
+- **原创性检查**：让模型对同一前提独立续写 **8 次**，用 `python3 scripts/prep_script_review.py originality-check samples.json` 校验；若选定反转机制在 ≥3 次续写中出现，必须更换因果机制而非换人名与场景。
+
 ### 4.5 常见剧本平庸病 IF-THEN 外科手术表（自治模式返修速查）
 审读子代理保持只读诊断（不代写），主 Agent 拿到病灶后按以下确定性手术表改稿，禁止靠“堆形容词 / 加解释旁白”治标：
 

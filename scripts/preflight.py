@@ -761,6 +761,9 @@ def main() -> int:
     ap.add_argument("--stage", required=True, choices=["script", "pre-render", "deliver"])
     ap.add_argument("--script", help="显式指定 script.md 路径")
     ap.add_argument("--review", help="script 阶段独立双盲推敲审读报告路径（校验 100%% 逐句覆盖 + PASS + 0 阻断）")
+    ap.add_argument("--blind-read", help="script 阶段分段盲读结果 JSON 路径")
+    ap.add_argument("--calibration", help="script 阶段盲读校准证书 JSON 路径（>=9/10 获放行权）")
+    ap.add_argument("--duration-s", type=float, default=None, help="script 阶段目标片长（<=30s 启用最小故事标准）")
     ap.add_argument("--manifest", help="显式指定 production_manifest.json 路径")
     ap.add_argument("--require-signed-review", action="store_true")
     ap.add_argument("--allow-legacy-verdict", action="store_true", help="显式放行无 physical_probes.json 的历史裁决")
@@ -799,6 +802,8 @@ def main() -> int:
             if args.review
             else None
         )
+        blind_data = json.loads(pathlib.Path(args.blind_read).read_text(encoding="utf-8")) if args.blind_read else None
+        cal_data = json.loads(pathlib.Path(args.calibration).read_text(encoding="utf-8")) if args.calibration else None
         res = check_script_stage(
             txt,
             mode=args.mode,
@@ -806,6 +811,9 @@ def main() -> int:
             silent_film=args.silent_film,
             manifest=manifest_data,
             review_text=review_txt,
+            blind_read=blind_data,
+            calibration=cal_data,
+            duration_s=args.duration_s,
         )
     elif args.stage == "pre-render":
         mp_raw = args.manifest or args.target
