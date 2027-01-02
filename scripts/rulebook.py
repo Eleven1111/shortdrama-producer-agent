@@ -20,8 +20,7 @@ RULES = (
 )
 
 _TAG_PREFIX_RE = re.compile(
-    r"^(?:\[(?:CRAFT|DIALECT):[^\]]+\]\s+[^\s:：]+\s*[:：]\s*"
-    r"|\[PROMPT\]\s+[^\s:：]+\s*[:：]\s*"
+    r"^(?:\[(?:CRAFT|DIALECT|PROMPT)(?::[^\]]+)?\]\s+(?:(?!镜\s+[0-9])[^\s:：]+\s*[:：]\s*)?"
     r"|\[(?:CONTINUITY|FLOW_SAFETY)\]\s+)+"
 )
 _SHOT_PREFIX_RE = re.compile(r"^镜\s+[^\s→–:：]+\s*[:：]\s*")

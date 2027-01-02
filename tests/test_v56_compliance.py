@@ -205,6 +205,24 @@ class TestAIDisclosureCompliance(unittest.TestCase):
             self.assertEqual(cli_fail.returncode, 1)
             self.assertFalse(json.loads(cli_fail.stdout)["metrics"]["ai_disclosure_verified"])
 
+            # False-positive guard: "not aigc test" in comment must NOT pass
+            spoof = root / "spoof_comment.mp4"
+            subprocess.run(
+                [
+                    "ffmpeg", "-y", "-v", "error", "-i", str(plain),
+                    "-c", "copy", "-metadata", "comment=not aigc test",
+                    "-movflags", "+use_metadata_tags+faststart", str(spoof),
+                ],
+                check=True,
+            )
+            spoof_verdict = root / "spoof_verdict.json"
+            _write_legacy_pass_verdict(spoof_verdict, spoof)
+            res_spoof = preflight.check_deliver_stage(
+                spoof, spoof_verdict, allow_legacy_verdict=True, require_ai_disclosure=True,
+            )
+            self.assertFalse(res_spoof["metrics"]["ai_disclosure_verified"])
+            self.assertTrue(any("AI 生成内容隐式标识" in e for e in res_spoof["errors"]))
+
 
 if __name__ == "__main__":
     unittest.main()

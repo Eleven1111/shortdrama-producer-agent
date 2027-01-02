@@ -1127,13 +1127,13 @@ def run_stage(
             "muted": rb_res["muted"],
         }
 
-    ok = not errors and (not strict or not warnings)
+    stage_ok = not errors and (not strict or not warnings)
     if state_file is not None:
         sf_path = pathlib.Path(state_file).expanduser().resolve()
         stage_state.record_stage(
             sf_path,
             stage,
-            ok,
+            stage_ok,
             {
                 "script": script_path,
                 "manifest": manifest_path,
@@ -1153,6 +1153,8 @@ def run_stage(
             ]
             if stale_downstream:
                 warnings.append(f"[STAGE_STATE] 下游阶段已过期需重跑: {', '.join(stale_downstream)}")
+
+    ok = stage_ok and (not strict or not warnings)
 
     result = {
         "stage": stage,
@@ -1335,6 +1337,8 @@ def main() -> int:
         return _emit(res, ok=True)
 
     if args.cmd == "scene-merge":
+        if (args.active_gpu_sessions is None) != (args.active_autopilot_jobs is None):
+            ap.error("请同时提供 --active-gpu-sessions 与 --active-autopilot-jobs")
         teardown = (
             {
                 "active_gpu_sessions": args.active_gpu_sessions,

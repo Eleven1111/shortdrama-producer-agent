@@ -175,7 +175,10 @@ def measure(video_path, manifest, segments, manifest_dir):
                 cv = None
             if cv is not None:
                 try:
-                    cap = cv.VideoCapture(str(video))
+                    opened = cv.VideoCapture(str(video))
+                    cap = opened if (not hasattr(opened, "isOpened") or opened.isOpened()) else None
+                    if cap is None and hasattr(opened, "release"):
+                        opened.release()
                 except (cv.error, OSError, AttributeError, ValueError):
                     cap = None
         for index, seg in enumerate(segments):

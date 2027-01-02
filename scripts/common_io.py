@@ -60,13 +60,15 @@ def compile_swift_tool(swift_src: pathlib.Path) -> list[str]:
     swiftc = shutil.which("swiftc")
     if swiftc:
         sha12 = sha256_file(swift_src)[:12]
-        cache_dir = pathlib.Path(tempfile.gettempdir()) / "shortdrama_producer_swift_cache"
+        uid = os.getuid() if hasattr(os, "getuid") else 0
+        cache_dir = pathlib.Path(tempfile.gettempdir()) / f"shortdrama_producer_swift_cache_{uid}"
         bin_path = cache_dir / f"{swift_src.stem}_{sha12}"
         if bin_path.is_file() and os.access(bin_path, os.X_OK):
             return [str(bin_path)]
         tmp_bin: pathlib.Path | None = None
         try:
-            cache_dir.mkdir(parents=True, exist_ok=True)
+            cache_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+            os.chmod(cache_dir, 0o700)
             fd, tmp_name = tempfile.mkstemp(prefix=f"{swift_src.stem}_{sha12}_", dir=cache_dir)
             os.close(fd)
             tmp_bin = pathlib.Path(tmp_name)

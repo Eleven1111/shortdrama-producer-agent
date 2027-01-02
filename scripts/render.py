@@ -40,7 +40,8 @@ def _pipeline_module():
 
 
 def _sd_key(job, root, record):
-    return flow_batch.shot_cache_key(job, root, resolution=record["resolution"])
+    eff_res = record["resolution"] if record["resolution"] != "default" else "720p"
+    return flow_batch.shot_cache_key(job, root, resolution=eff_res)
 
 
 def digest(data):
@@ -93,7 +94,7 @@ def prepare(job, root):
     raw_resolution = job.get("resolution")
     resolution = str(raw_resolution).strip().lower() if raw_resolution is not None else ""
     val_mode = "fl2v" if ef_path is not None else mode
-    spec_errors, _ = flow_batch.model_specs.validate_shot_spec(
+    spec_errors, spec_warnings = flow_batch.model_specs.validate_shot_spec(
         spec_key,
         duration=duration,
         aspect_ratio=aspect,
@@ -103,13 +104,17 @@ def prepare(job, root):
     )
     if spec_errors:
         raise ValueError("; ".join(spec_errors))
+    spec = flow_batch.model_specs.get_model_spec(spec_key) or {}
+    max_refs = spec.get("max_image_refs")
+    if max_refs is not None and len(refs) > max_refs:
+        raise ValueError(f"{spec.get('label') or spec_key} reference count {len(refs)} exceeds limit {max_refs}")
     is_omni = gflow_model.startswith("omni-")
     if is_omni:
         if resolution not in ("360p", "720p"):
             raise ValueError("Omni gflow CLI requires resolution in ('360p', '720p')")
         rec_resolution = resolution
     else:
-        rec_resolution = raw_resolution or "default"
+        rec_resolution = "default"
     record = dict(trial=job.get("trial", 1), case=job.get("case","production"), shot=job["id"], backend=gflow_model,
                   prompt=prompt, prompt_sha=digest(prompt.encode()), rules_version=VERSION,
                   refs_sha=[common_io.sha256_file(p) for p in refs], seed=None,

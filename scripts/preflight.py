@@ -668,11 +668,18 @@ def check_deliver_stage(
                 except ValueError:
                     raw_tags = {}
                 tags = {str(k).lower(): str(v).strip() for k, v in raw_tags.items() if v is not None}
-                has_aigc_tag = bool(tags.get("aigc_disclosure"))
-                has_aigc_comment = "aigc" in tags.get("comment", "").lower()
+                has_aigc_tag = False
+                raw_disc = tags.get("aigc_disclosure", "")
+                if raw_disc:
+                    try:
+                        disc_obj = json.loads(raw_disc)
+                        has_aigc_tag = isinstance(disc_obj, dict) and disc_obj.get("aigc") is True
+                    except ValueError:
+                        has_aigc_tag = False
+                has_aigc_comment = tags.get("comment", "").strip().lower().startswith("aigc:")
                 ai_disclosure_verified = has_aigc_tag or has_aigc_comment
                 if not ai_disclosure_verified:
-                    errors.append("缺少 AI 生成内容隐式标识元数据（需 format.tags.aigc_disclosure 或含 AIGC 的 comment）")
+                    errors.append("缺少 AI 生成内容隐式标识元数据（需 format.tags.aigc_disclosure 合法 JSON 且 aigc=true，或 comment 以 AIGC: 开头）")
 
     return {
         "stage": "deliver",

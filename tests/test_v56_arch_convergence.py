@@ -286,3 +286,53 @@ def test_stage_state_propagation_and_pipeline_state_cli(tmp_path):
     assert report["stages"]["2"]["changed_inputs"][0]["name"] == "script"
     assert report["stages"]["4"]["stale_because"] == "upstream_stage:2"
     assert report["stages"]["9"]["status"] == "stale"
+
+
+def test_verifier_regressions_omni_refs_veo_res_rulebook_and_teardown(tmp_path):
+    # 1. Omni >6 refs must be rejected in render.prepare
+    refs = []
+    for i in range(7):
+        p = tmp_path / f"r{i}.png"
+        p.write_bytes(f"ref{i}".encode())
+        refs.append(p.name)
+    omni_job = {
+        "id": "shot_01",
+        "model": "omni-1.2-flash",
+        "prompt": "quiet corridor",
+        "duration": 5,
+        "aspect_ratio": "9:16",
+        "resolution": "360p",
+        "refs": refs,
+    }
+    with pytest.raises(ValueError, match="exceeds limit 6"):
+        render.prepare(omni_job, tmp_path)
+
+    # 2. veo-lite identity & _sd_key ignore unused resolution
+    veo_a = {"id": "v1", "model": "veo-3.1-lite", "prompt": "quiet harbor", "duration": 6, "aspect_ratio": "9:16", "resolution": "360p"}
+    veo_b = dict(veo_a, resolution="720p")
+    key_a, rec_a, _ = render.prepare(veo_a, tmp_path)
+    key_b, rec_b, _ = render.prepare(veo_b, tmp_path)
+    assert key_a == key_b
+    assert rec_a["resolution"] == rec_b["resolution"] == "default"
+    veo_no_res = dict(veo_a)
+    veo_no_res.pop("resolution")
+    import flow_batch
+    assert render._sd_key(veo_no_res, tmp_path, rec_a) == flow_batch.shot_cache_key(veo_no_res, tmp_path)
+
+    # 3. rulebook matches [CRAFT:omni] without shot_id prefix
+    rb = {"stage": "pre-render", "errors": [], "warnings": [
+        "[CRAFT:omni] 镜 1 → 镜 2: 180° 轴线翻转",
+        "[CRAFT:omni] 动作描写命中不可拍心理",
+    ]}
+    rulebook.apply(rb, advisory=True)
+    assert rb["rule_hits"] == {"AXIS01": 1, "TEXT01": 1}
+
+    # 4. scene-merge rejects partial teardown pair
+    proc = subprocess.run(
+        [sys.executable, str(SCRIPTS / "pipeline.py"), "scene-merge", str(tmp_path),
+         "--shards", str(tmp_path / "s.json"), "--out", str(tmp_path / "o.json"),
+         "--active-gpu-sessions", "0"],
+        capture_output=True, text=True, check=False,
+    )
+    assert proc.returncode == 2
+    assert "active-autopilot-jobs" in proc.stderr
