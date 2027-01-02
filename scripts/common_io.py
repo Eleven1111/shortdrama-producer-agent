@@ -26,26 +26,33 @@ def resolve_path(raw: str | None, base_dir: pathlib.Path) -> pathlib.Path | None
     return p if p.is_absolute() else (base_dir / p)
 
 
-def extract_assets_flat(manifest: dict) -> list[tuple[str, str, str]]:
-    """Return list of (asset_id, kind, relative_path) supporting both flat and nested manifest.assets."""
+def extract_asset_entries(manifest: dict) -> list[tuple[str, str, str, bool]]:
+    """Return (asset_id, kind, relative_path, allow_cross_version) for flat and nested manifest.assets."""
     assets = manifest.get("assets") or {}
-    items: list[tuple[str, str, str]] = []
+    items: list[tuple[str, str, str, bool]] = []
     if not isinstance(assets, dict):
         return items
     group_map = {"characters": "char", "props": "prop", "locations": "loc"}
     for key, val in assets.items():
         if key in group_map and isinstance(val, dict):
             kind = group_map[key]
-            for eid, rel in val.items():
-                if isinstance(rel, str) and rel.strip():
-                    items.append((str(eid), kind, rel.strip()))
-        elif isinstance(val, dict) and isinstance(val.get("path"), str):
+            for eid, entry in val.items():
+                if isinstance(entry, str) and entry.strip():
+                    items.append((str(eid), kind, entry.strip(), False))
+                elif isinstance(entry, dict) and isinstance(entry.get("path"), str) and entry["path"].strip():
+                    items.append((str(eid), kind, entry["path"].strip(), bool(entry.get("allow_cross_version"))))
+        elif isinstance(val, dict) and isinstance(val.get("path"), str) and val["path"].strip():
             raw_kind = str(val.get("kind") or "ent").lower()
             kind = {"character": "char", "char": "char", "prop": "prop", "location": "loc", "loc": "loc"}.get(raw_kind, "ent")
-            items.append((str(key), kind, val["path"].strip()))
+            items.append((str(key), kind, val["path"].strip(), bool(val.get("allow_cross_version"))))
         elif key == "hero" and isinstance(val, str) and val.strip():
-            items.append(("hero", "hero", val.strip()))
+            items.append(("hero", "hero", val.strip(), False))
     return items
+
+
+def extract_assets_flat(manifest: dict) -> list[tuple[str, str, str]]:
+    """Return list of (asset_id, kind, relative_path) supporting both flat and nested manifest.assets."""
+    return [(aid, kind, rel) for aid, kind, rel, _ in extract_asset_entries(manifest)]
 
 
 def compile_swift_tool(swift_src: pathlib.Path) -> list[str]:

@@ -53,9 +53,12 @@ import model_specs  # noqa: E402
 import omni_check  # noqa: E402
 import preflight  # noqa: E402
 import prep_script_review  # noqa: E402
+import rulebook  # noqa: E402
+import stage_state  # noqa: E402
 
 DEFAULT_PROBE_HOSTS = ("oauth2.googleapis.com", "daily-cloudcode-pa.googleapis.com")
 FAKE_IP_PREFIX = "198.18."
+VERSION = json.loads((HERE.parent / "manifest.json").read_text(encoding="utf-8"))["version"]
 
 
 _sha256_file = common_io.sha256_file
@@ -870,6 +873,10 @@ def run_stage(
     allow_legacy_verdict: bool = False,
     lip_plan: pathlib.Path | None = None,
     reject_flat_keyframes=False,
+    advisory_craft: bool = False,
+    mute_rules: tuple[str, ...] = (),
+    rule_log: pathlib.Path | None = None,
+    state_file: pathlib.Path | None = None,
     strict: bool = False,
     probe_colab: bool = False,
 ) -> dict:
@@ -1098,8 +1105,56 @@ def run_stage(
     else:
         return {"stage": stage, "ok": False, "errors": [f"不支持的 stage: {stage}"], "warnings": [], "recommended_model_tier": "fast"}
 
+    extra_rb: dict = {}
+    if stage in ("2", "4") and (advisory_craft or mute_rules or rule_log):
+        rb_res = {"stage": stage, "errors": errors, "warnings": warnings}
+        try:
+            rulebook.apply(rb_res, advisory=advisory_craft, muted=mute_rules, log=rule_log)
+        except ValueError as exc:
+            return {
+                "stage": stage,
+                "ok": False,
+                "errors": [str(exc)],
+                "warnings": [],
+                "details": details,
+                "recommended_model_tier": tier,
+            }
+        errors = rb_res["errors"]
+        warnings = rb_res["warnings"]
+        extra_rb = {
+            "advice": rb_res["advice"],
+            "rule_hits": rb_res["rule_hits"],
+            "muted": rb_res["muted"],
+        }
+
     ok = not errors and (not strict or not warnings)
-    return {
+    if state_file is not None:
+        sf_path = pathlib.Path(state_file).expanduser().resolve()
+        stage_state.record_stage(
+            sf_path,
+            stage,
+            ok,
+            {
+                "script": script_path,
+                "manifest": manifest_path,
+                "verdict": verdict_path,
+                "video": video_path,
+                "ledger": ledger_path,
+            },
+            version=VERSION,
+        )
+        st_info = stage_state.inspect_state(sf_path)
+        details["stage_state"] = st_info
+        if stage in stage_state.STAGE_ORDER:
+            cur_idx = stage_state.STAGE_ORDER.index(stage)
+            stale_downstream = [
+                s for s in st_info["stale_stages"]
+                if s in stage_state.STAGE_ORDER and stage_state.STAGE_ORDER.index(s) > cur_idx
+            ]
+            if stale_downstream:
+                warnings.append(f"[STAGE_STATE] 下游阶段已过期需重跑: {', '.join(stale_downstream)}")
+
+    result = {
         "stage": stage,
         "ok": ok,
         "errors": errors,
@@ -1107,6 +1162,8 @@ def run_stage(
         "details": details,
         "recommended_model_tier": tier,
     }
+    result.update(extra_rb)
+    return result
 
 
 def main() -> int:
@@ -1196,6 +1253,10 @@ def main() -> int:
     p_diff.add_argument("--resolution", default="720p", choices=["360p", "720p", "1080p", "4k"])
     p_diff.add_argument("--json", action="store_true")
 
+    p_state = sub.add_parser("state", help="检查跨阶段输入哈希账本与过期下游阶段")
+    p_state.add_argument("--state-file", type=pathlib.Path, required=True)
+    p_state.add_argument("--json", action="store_true")
+
     p_run = sub.add_parser("run", help="聚合执行单阶段全部确定性检查")
     p_run.add_argument("--stage", required=True, choices=["0", "2", "4", "4.5", "8", "9"])
     p_run.add_argument("--manifest")
@@ -1218,6 +1279,10 @@ def main() -> int:
     p_run.add_argument("--shadow-media", action="store_true")
     p_run.add_argument("--realistic-lips", type=pathlib.Path)
     p_run.add_argument("--reject-flat-keyframes", action="store_true")
+    p_run.add_argument("--advisory-craft", action="store_true", help="按登记表将经验检查降为警告或建议")
+    p_run.add_argument("--mute-rule", action="append", default=[], help="仅用于经验规则对照实验")
+    p_run.add_argument("--rule-log", type=pathlib.Path, help="追加规则命中记录，不含剧本正文")
+    p_run.add_argument("--state-file", type=pathlib.Path, help="跨阶段输入哈希账本 JSON 路径")
     p_run.add_argument("--strict", action="store_true")
     p_run.add_argument("--json", action="store_true")
 
@@ -1329,6 +1394,10 @@ def main() -> int:
         )
         return _emit(res, ok=True)
 
+    if args.cmd == "state":
+        res = stage_state.inspect_state(args.state_file.expanduser().resolve())
+        return _emit(res, ok=not res["stale_stages"])
+
     res = run_stage(
         args.stage,
         manifest_path=pathlib.Path(args.manifest).expanduser().resolve() if args.manifest else None,
@@ -1346,6 +1415,10 @@ def main() -> int:
         require_signed_review=args.require_signed_review, review_key=args.review_key,
         signature=args.signature, allow_legacy_verdict=args.allow_legacy_verdict,
         lip_plan=args.realistic_lips, reject_flat_keyframes=args.reject_flat_keyframes,
+        advisory_craft=args.advisory_craft,
+        mute_rules=tuple(args.mute_rule),
+        rule_log=args.rule_log,
+        state_file=args.state_file,
         probe_colab=args.probe_colab,
         strict=args.strict,
     )

@@ -282,16 +282,13 @@ def check_prerender_stage(
                 break
 
     asset_versions_seen: dict[str, set[str]] = {}
-    for aid, acfg in assets.items():
-        if not isinstance(acfg, dict):
-            continue
-        apath = str(acfg.get("path") or "").strip()
+    for aid, _, apath, allow_cross in common_io.extract_asset_entries(manifest):
         if apath and not skip_file_check and not (manifest_dir / apath).exists():
             errors.append(f"资产 SSOT 缺失文件: assets[{aid}] -> {apath}")
         if apath and project_ver:
             path_vers = {m.group(1).lower() for m in VERSION_TOKEN_RE.finditer(apath)}
             for pv in path_vers:
-                if pv != project_ver and not acfg.get("allow_cross_version"):
+                if pv != project_ver and not allow_cross:
                     errors.append(f"跨版本资产目录污染: 项目 `{project_ver}` 引用了 `{aid}` 路径 `{apath}`")
 
     for sh in shots:

@@ -81,6 +81,7 @@
       "scripts/runs.py",
       "scripts/score_spotting.py",
       "scripts/script_lint.py",
+      "scripts/stage_state.py",
       "scripts/validate_structure.py",
       "scripts/voice_cast_check.py"
     ],
