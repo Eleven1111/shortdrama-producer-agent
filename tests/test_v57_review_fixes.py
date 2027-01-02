@@ -238,3 +238,68 @@ def test_extra_positive_controls_30s_and_overseas():
     )
     assert eu_ny_ok["ok"] is True and eu_ny_ok["errors"] == []
 
+
+def test_delta_reaudit_fixes_prerender_cli_and_ad_identity_disabled(tmp_path: pathlib.Path):
+    import subprocess
+
+    # 1. preflight.py --stage pre-render CLI must work with both --manifest and positional arg
+    mf_path = tmp_path / "manifest.json"
+    mf_path.write_text(
+        json.dumps({
+            "meta": {"content_type": "ad", "aspect_ratio": "9:16"},
+            "commercial": {"brand": "晨雾", "objective": "conversion", "cta": "领首购装"},
+            "compliance": {
+                "ai_disclosure": {"enabled": True, "explicit_label": "AI生成内容", "position": "top-right", "duration_s": 3.0},
+            },
+            "shots": [{"id": "s1", "duration": 5}],
+        }, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    p1 = subprocess.run(
+        [sys.executable, str(SCRIPTS / "preflight.py"), "--stage", "pre-render", "--manifest", str(mf_path), "--skip-file-check"],
+        capture_output=True, text=True, check=False,
+    )
+    assert p1.returncode == 0, p1.stdout + p1.stderr
+    p2 = subprocess.run(
+        [sys.executable, str(SCRIPTS / "preflight.py"), str(mf_path), "--stage", "pre-render", "--skip-file-check"],
+        capture_output=True, text=True, check=False,
+    )
+    assert p2.returncode == 0, p2.stdout + p2.stderr
+
+    # 2. ad_identity enabled=False with label="广告" must be blocked
+    mf_disabled = {
+        "meta": {"content_type": "ad"},
+        "commercial": {"has_shopping_link": True, "cta": "去购买"},
+        "compliance": {
+            "ad_identity": {"enabled": False, "label": "广告"},
+            "ai_disclosure": {"enabled": True, "explicit_label": "AI生成内容", "position": "top-right", "duration_s": 3.0},
+        },
+    }
+    res_dis = compliance_check.check_compliance(mf_disabled, stage="pre-render")
+    assert res_dis["ok"] is False
+    assert any("互联网广告管理办法" in e for e in res_dis["errors"])
+
+    # 3. preflight.check_deliver_stage uses finding term == "implicit_metadata"
+    video = tmp_path / "no_aigc.mp4"
+    video.write_bytes(b"not-a-valid-mp4")
+    verdict = tmp_path / "verdict.json"
+    verdict.write_text(json.dumps({
+        "verdict": "PASS",
+        "independent_auditor": True,
+        "critical_count": 0,
+        "video_sha256": preflight._sha256_file(video),
+        "teardown": {"active_gpu_sessions": 0, "active_autopilot_jobs": 0},
+    }), encoding="utf-8")
+    dlv = preflight.check_deliver_stage(
+        video, verdict,
+        manifest={
+            "meta": {"content_type": "ad"},
+            "compliance": {
+                "ai_disclosure": {"enabled": True, "explicit_label": "AI生成内容", "position": "top-right", "duration_s": 3.0},
+            },
+        },
+        allow_legacy_verdict=True,
+    )
+    assert dlv["metrics"]["ai_disclosure_verified"] is False
+
+

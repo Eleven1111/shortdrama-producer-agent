@@ -773,7 +773,7 @@ def check_deliver_stage(
             require_ai_disclosure=require_ai_disclosure,
         )
         if ai_disclosure_verified is None and any(
-            f.get("rule_id") == "AI_DISCLOSURE_CN" and f.get("detail") == "implicit_metadata"
+            f.get("rule_id") == "AI_DISCLOSURE_CN" and f.get("term") == "implicit_metadata"
             for f in comp_res["findings"]
         ):
             ai_disclosure_verified = False
@@ -890,7 +890,6 @@ def main() -> int:
             require_keyframes=args.require_keyframes,
             brief=brief_data,
             creative_tests=tests_data,
-            base_dir=manifest_dir if args.manifest else pathlib.Path(sp).expanduser().resolve().parent,
         )
     else:
         vp_raw = args.video or args.target or (manifest_data.get("output_video") if manifest_data else None)

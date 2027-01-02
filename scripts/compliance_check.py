@@ -244,7 +244,7 @@ def _is_valid_ad_identity(comp: dict, ad_id_cfg: dict, ad_label: str) -> bool:
         lbl = ad_label or "广告"
         if "广告" in lbl and not neg_re.search(lbl):
             return True
-    elif ad_label and ("广告" in ad_label) and not neg_re.search(ad_label):
+    elif ad_id_cfg.get("enabled") is not False and ad_label and ("广告" in ad_label) and not neg_re.search(ad_label):
         return True
     discs = comp.get("disclosures")
     if isinstance(discs, list):
