@@ -21,8 +21,11 @@ def test_verified_coverage_excludes_production_and_ambiguous_trials():
     rows.append(dict(rows[0], case="production", run_id="prod", cost=123))
     report = runs.report(rows)
     assert report["production_metrics"]["total_cost"] == 123
-    assert report["coverage"][0]["benchmark_metrics"]["total_cost"] == 50
+    assert report["coverage"][0]["benchmark_metrics"]["total_cost"] == 100
     assert report["coverage"][0]["verified_five_each"]
+    core_report = runs.report(rows, suite="core")
+    assert core_report["coverage"][0]["benchmark_metrics"]["total_cost"] == 50
+    assert core_report["coverage"][0]["verified_five_each"]
     for changes in (dict(trial=2), dict(trial=True), dict(prompt_sha="f"*64),
                     dict(script_sha="1"*64), dict(duration=4), dict(prompt="changed"), dict(refs_sha=[])):
         modified = [dict(rows[0], **changes)] + rows[1:]
@@ -33,10 +36,12 @@ def test_comparison_needs_complete_pairs():
     rows = batch("A") + batch("B")
     rows[0].update(accepted=False, reject_reason="lip_sync", used_range_s=None)
     result = runs.compare(rows, "demo", "A", "B")
-    assert result["matched"] == 50 and result["acceptance_rate_delta"] == .02
+    assert result["matched"] == 100 and result["acceptance_rate_delta"] == .01
+    core_result = runs.compare(rows, "demo", "A", "B", suite="core")
+    assert core_result["matched"] == 50 and core_result["acceptance_rate_delta"] == .02
     assert runs.compare(rows[:-1], "demo", "A", "B")["observed_no_drop"] is None
     rows[-1]["seed"] = 123
-    assert runs.compare(rows, "demo", "A", "B")["matched"] == 49
+    assert runs.compare(rows, "demo", "A", "B")["matched"] == 99
 
 
 def test_pending_render_not_reviewable(tmp_path):

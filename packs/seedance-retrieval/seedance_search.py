@@ -18,7 +18,7 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 CORPUS = os.path.join(_HERE, 'seedance_corpus.jsonl.gz')
 REGISTRY = os.path.join(_HERE, '..', '..', 'references', 'reference_registry.json')
 FTS_CACHE = os.path.join(_HERE, '.corpus_fts.sqlite')
-INDEX_VERSION = 6
+INDEX_VERSION = 7
 MAX_CLEAN = 6000
 TOKEN_RE = re.compile(r"[A-Za-z0-9_\-']+")
 CJK_SEQ_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff]{2,}")
@@ -53,6 +53,23 @@ ZH_HINTS = {
     '动作重叠': 'action-overlap double-take impact-beat kinetic editing',
     '声画错位': 'j-cut l-cut audio pre-lap post-lap editorial bridge',
     '港片': 'hong-kong kinetic editing spatial blocking subtext vertical',
+    '广告': 'commercial ad vertical brand conversion',
+    '咖啡广告': 'coffee commercial brand-memory sonic cue vertical ad',
+    '护肤': 'skincare cleanser commercial proof conversion ad',
+    '卖点': 'selling point proof claim demo commercial ad',
+    '口播': 'talking-head presenter product demo commerce ad',
+    '带货': 'live-commerce shopping link ad conversion demo',
+    '洁面': 'cleanser skincare foam wash proof ad',
+    '洗面奶': 'cleanser skincare foam wash proof ad',
+    '转化': 'conversion cta incrementality cpa commercial ad',
+    '种草': 'seeding review shopping link disclosure ad',
+    '测评': 'product review test demo proof ad',
+    '品牌': 'brand cue sonic logo attribution ad',
+    '品牌短剧': 'branded-drama microdrama prop integration story ad',
+    '落版': 'end-card packshot cta hold commercial',
+    '实测': 'demonstration visual proof comparison test ad',
+    '饮品': 'beverage drink organic-share twist ad',
+    '家电': 'appliance electronics multi-hook concept matrix ad',
 }
 
 

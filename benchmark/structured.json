@@ -303,5 +303,309 @@
       "room tone"
     ],
     "end_state": "the cap glints brighter"
+  },
+  "ad_coffee_memory": {
+    "subject": [
+      {
+        "ref": "plate",
+        "action": "A barista hands a double-ring coffee cup to a commuter"
+      }
+    ],
+    "camera": {
+      "move": "static"
+    },
+    "framing": "medium shot",
+    "light": "warm morning window light",
+    "beats": [
+      [
+        0,
+        2,
+        "the warm cup crosses the wooden counter as a two-note chime rings"
+      ],
+      [
+        2,
+        6,
+        "the commuter takes a sip and lowers tense shoulders"
+      ]
+    ],
+    "sound": [
+      "two-note brand chime",
+      "cafe ambience"
+    ],
+    "end_state": "the commuter smiles by the sunlit window"
+  },
+  "ad_skincare_proof": {
+    "subject": [
+      {
+        "ref": "plate",
+        "action": "A woman washes her face with soft foam beside an amber cleanser bottle"
+      }
+    ],
+    "camera": {
+      "move": "static"
+    },
+    "framing": "medium close-up",
+    "light": "clean bathroom daylight",
+    "beats": [
+      [
+        0,
+        3,
+        "she lathers foam and rinses with clear water"
+      ],
+      [
+        3,
+        6,
+        "her fingertip presses her cheek to show soft rebound"
+      ]
+    ],
+    "sound": [
+      "running water",
+      "soft foam"
+    ],
+    "end_state": "fresh dry cheek beside the amber bottle"
+  },
+  "ad_talking_head_demo": {
+    "subject": [
+      {
+        "ref": "plate",
+        "action": "A presenter in blue holds a dry test strip above two comparison trays"
+      }
+    ],
+    "camera": {
+      "move": "static"
+    },
+    "framing": "medium shot",
+    "light": "bright studio daylight",
+    "beats": [
+      [
+        0,
+        3,
+        "she holds the test strip toward lens and speaks"
+      ],
+      [
+        3,
+        6,
+        "she taps the left tray to show dry contrast"
+      ]
+    ],
+    "sound": [
+      "crisp tabletop room tone"
+    ],
+    "end_state": "both trays stay clearly visible on desk",
+    "dialogue": [
+      {
+        "who": "Host",
+        "lang": "zh",
+        "text": "看左边这块，完全没渗色。"
+      }
+    ]
+  },
+  "ad_beverage_share": {
+    "subject": [
+      {
+        "ref": "plate",
+        "action": "An intern opens the office fridge revealing a full crate of sparkling cans"
+      }
+    ],
+    "camera": {
+      "move": "static"
+    },
+    "framing": "medium wide shot",
+    "light": "cool pantry daylight",
+    "beats": [
+      [
+        0,
+        3,
+        "two colleagues stare at one bottle as the fridge door opens"
+      ],
+      [
+        3,
+        6,
+        "the intern hands chilled cans to both colleagues"
+      ]
+    ],
+    "sound": [
+      "fridge seal pop",
+      "can fizz"
+    ],
+    "end_state": "all three hold chilled cans in surprise"
+  },
+  "ad_appliance_hook": {
+    "subject": [
+      {
+        "ref": "plate",
+        "action": "A white quiet grinder runs next to a decibel meter in a morning kitchen"
+      }
+    ],
+    "camera": {
+      "move": "static"
+    },
+    "framing": "medium close-up",
+    "light": "soft dawn kitchen light",
+    "beats": [
+      [
+        0,
+        3,
+        "the grinder spins smoothly as the meter needle holds steady in green"
+      ],
+      [
+        3,
+        6,
+        "fine coffee grounds drop evenly into the glass jar"
+      ]
+    ],
+    "sound": [
+      "low quiet hum"
+    ],
+    "end_state": "even grounds fill the glass jar below the green meter"
+  },
+  "ad_branded_drama_prop": {
+    "subject": [
+      {
+        "ref": "plate",
+        "action": "A woman in red pulls a waterproof yellow notebook from a wet bag after spilled coffee"
+      }
+    ],
+    "camera": {
+      "move": "static"
+    },
+    "framing": "medium close-up",
+    "light": "moody office tungsten light",
+    "beats": [
+      [
+        0,
+        3,
+        "coffee spreads across the table while she lifts the yellow notebook"
+      ],
+      [
+        3,
+        6,
+        "she wipes the water off cleanly to reveal intact lines"
+      ]
+    ],
+    "sound": [
+      "coffee splash",
+      "fabric wipe"
+    ],
+    "end_state": "dry intact contract pages face upward"
+  },
+  "story_causal_choice": {
+    "subject": [
+      {
+        "ref": "plate",
+        "action": "A short-haired woman chooses between a red-stamped note and an old brass key"
+      }
+    ],
+    "camera": {
+      "move": "static"
+    },
+    "framing": "medium shot",
+    "light": "low cool side key light",
+    "beats": [
+      [
+        0,
+        3,
+        "she looks from the note toward the doorway shadow"
+      ],
+      [
+        3,
+        6,
+        "she pushes the note away and closes her fist around the key"
+      ]
+    ],
+    "sound": [
+      "paper slide",
+      "metallic key clink"
+    ],
+    "end_state": "her closed hand holds the brass key firmly"
+  },
+  "story_silent_betrayal": {
+    "subject": [
+      {
+        "ref": "plate",
+        "action": "A man in blue smiles while passing warm tea as a mirror reveals a hidden card"
+      }
+    ],
+    "camera": {
+      "move": "static"
+    },
+    "framing": "medium shot",
+    "light": "split cool glass reflection",
+    "beats": [
+      [
+        0,
+        3,
+        "he slides the warm teacup forward with a calm smile"
+      ],
+      [
+        3,
+        6,
+        "in the foreground reflection his free hand tucks a gold card up his sleeve"
+      ]
+    ],
+    "sound": [
+      "porcelain cup tap",
+      "quiet room tone"
+    ],
+    "end_state": "the hidden card disappears into his sleeve in reflection"
+  },
+  "story_30s_reversal": {
+    "subject": [
+      {
+        "ref": "plate",
+        "action": "A man in red opens a vault box and discovers a blue receipt taped inside"
+      }
+    ],
+    "camera": {
+      "move": "static"
+    },
+    "framing": "medium shot",
+    "light": "dim vault light with red alarm beacon",
+    "beats": [
+      [
+        0,
+        3,
+        "he lifts the vault lid expecting valuables"
+      ],
+      [
+        3,
+        6,
+        "a blue receipt sits on the bare floor as the red alarm light blinks on"
+      ]
+    ],
+    "sound": [
+      "heavy metal latch",
+      "alarm pulse"
+    ],
+    "end_state": "the red light washes across the empty box"
+  },
+  "story_object_payoff": {
+    "subject": [
+      {
+        "ref": "plate",
+        "action": "A tarnished silver tuning fork strikes a teacup rim on a dark wooden table"
+      }
+    ],
+    "camera": {
+      "move": "static"
+    },
+    "framing": "medium close-up",
+    "light": "warm amber desk lamp",
+    "beats": [
+      [
+        0,
+        3,
+        "the fork lightly taps the ceramic rim"
+      ],
+      [
+        3,
+        6,
+        "an off-pitch ring hums as the listener pauses his pen and looks up"
+      ]
+    ],
+    "sound": [
+      "flat silver tuning fork hum"
+    ],
+    "end_state": "the pen rests still on the page"
   }
 }

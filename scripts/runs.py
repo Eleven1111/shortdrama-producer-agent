@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import hashlib
 import json
 import math
@@ -14,18 +15,32 @@ from contextlib import contextmanager
 from pathlib import Path
 
 BENCHMARK = Path(__file__).resolve().parents[1] / "benchmark"
+VALID_SUITES = ("all", "core", "ad", "story")
 REASONS = ("identity_drift", "hand_or_prop", "wrong_action", "lip_sync",
-           "screen_text", "lighting_jump", "platform_block", "flat_performance")
+           "screen_text", "lighting_jump", "platform_block", "flat_performance",
+           "incomprehensible", "no_empathy", "unclear_brand", "unconvincing_claim")
+VALID_CONTENT_TYPES = ("drama", "ad", "branded_drama", "mood")
+VALID_OBJECTIVES = ("brand_memory", "conversion", "organic_share", "branded_drama")
+DELIVERY_NONNEG_KEYS = ("spend", "impressions", "views_2s", "views_6s", "conversions", "cpa", "shares", "sample_size")
+DELIVERY_RATIO_KEYS = ("retention_2s", "retention_6s")
+CREATIVE_META_KEYS = {"content_type", "concept_id", "hook_type", "brand_first_appear_s",
+                      "objective", "placement", "win_condition", "min_sample_size"}
 
 
-def cases(out=None):
+def cases(out=None, suite="all"):
+    if suite not in VALID_SUITES:
+        raise ValueError("invalid suite: " + str(suite))
     data = json.loads((BENCHMARK / "cases.json").read_text(encoding="utf-8"))
     if out:
         out = Path(out)
         out.mkdir(parents=True, exist_ok=True)
-    if len(data) != 10 or len({c["case"] for c in data}) != 10:
-        raise ValueError("expected ten distinct benchmark cases")
-    for case in data:
+    if len(data) != 20 or len({c["case"] for c in data}) != 20:
+        raise ValueError("expected twenty distinct benchmark cases")
+    suite_counts = Counter(c.get("suite") for c in data)
+    if suite_counts["core"] != 10 or suite_counts["ad"] != 6 or suite_counts["story"] != 4:
+        raise ValueError(f"unexpected suite counts: {dict(suite_counts)}")
+    selected = data if suite == "all" else [c for c in data if c.get("suite") == suite]
+    for case in selected:
         if hashlib.sha256(case["script"].encode()).hexdigest() != case["script_sha"]:
             raise ValueError("changed benchmark script: " + case["case"])
         plate = (BENCHMARK / case["ref"]).read_bytes()
@@ -34,8 +49,8 @@ def cases(out=None):
         if out:
             (out / case["ref"]).write_bytes(plate)
     if out:
-        (out / "cases.json").write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-    return data
+        (out / "cases.json").write_text(json.dumps(selected, ensure_ascii=False, indent=2), encoding="utf-8")
+    return selected
 
 
 def number(value):
@@ -211,9 +226,10 @@ def verified_trials(batch, fixed):
     return verified
 
 
-def report(rows, backend=None):
+def report(rows, backend=None, suite="all"):
     selected = [r for r in rows if not backend or r["backend"] == backend]
-    fixed = {c["case"]: c for c in cases()}
+    fixed = {c["case"]: c for c in cases(suite=suite)}
+    expected = len(fixed) * 5
     groups = defaultdict(list)
     for r in selected:
         groups[r["backend"], r["rules_version"]].append(r)
@@ -225,17 +241,19 @@ def report(rows, backend=None):
         trials = {name: sorted(i for key, i in verified if key == name) for name in fixed}
         coverage.append(dict(backend=model, rules_version=version, reviewed_by_case=counts,
                              five_each=min(counts.values()) >= 5, metrics=metrics(batch),
-                             verified_trials=trials, verified_five_each=len(verified) == 50,
+                             verified_trials=trials, verified_five_each=len(verified) == expected,
                              benchmark_metrics=metrics(list(verified.values())),
                              unverified_benchmark_rows=sum(r["case"] in fixed for r in batch)-len(verified)))
     return dict(metrics=metrics(selected), coverage=coverage, required_cases=list(fixed),
+                suite=suite,
                 production_metrics=metrics([r for r in selected if r["case"] not in fixed]))
 
 
-def compare(rows, backend, baseline, candidate):
+def compare(rows, backend, baseline, candidate, suite="all"):
     if baseline == candidate:
         raise ValueError("choose two different rules versions")
-    fixed = {c["case"]: c for c in cases()}
+    fixed = {c["case"]: c for c in cases(suite=suite)}
+    expected = len(fixed) * 5
     a, b = [verified_trials([r for r in rows if r["backend"] == backend and
                              r["rules_version"] == version], fixed) for version in (baseline, candidate)]
     slots = sorted(a.keys() & b.keys())
@@ -243,12 +261,12 @@ def compare(rows, backend, baseline, candidate):
     matched = [slot for slot in slots if b[slot].get("media_id") not in shared_media and
                all(a[slot].get(k) == b[slot].get(k) for k in ("aspect", "resolution", "seed"))]
     delta = sum(int(b[s]["accepted"]) - int(a[s]["accepted"]) for s in matched)
-    complete = len(matched) == 50
-    return dict(backend=backend, baseline=baseline, candidate=candidate, matched=len(matched),
+    complete = len(matched) == expected
+    return dict(backend=backend, suite=suite, baseline=baseline, candidate=candidate, matched=len(matched),
                 unmatched=[[name, i] for name in fixed for i in range(1, 6) if (name, i) not in matched],
                 baseline_metrics=metrics([a[s] for s in matched]),
                 candidate_metrics=metrics([b[s] for s in matched]),
-                acceptance_rate_delta=delta/50 if complete else None,
+                acceptance_rate_delta=delta/expected if complete else None,
                 observed_no_drop=delta >= 0 if complete else None)
 
 
@@ -334,12 +352,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--log", type=Path, default=Path("runs.jsonl"))
     sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("cases").add_argument("--out", type=Path)
+    p_cases = sub.add_parser("cases")
+    p_cases.add_argument("--out", type=Path)
+    p_cases.add_argument("--suite", choices=VALID_SUITES, default="all")
     sub.add_parser("record").add_argument("file", type=Path)
-    sub.add_parser("report").add_argument("--backend")
+    p_rep = sub.add_parser("report")
+    p_rep.add_argument("--backend")
+    p_rep.add_argument("--suite", choices=VALID_SUITES, default="all")
     p = sub.add_parser("compare")
     for name in ("backend", "baseline", "candidate"):
         p.add_argument("--" + name, required=True)
+    p.add_argument("--suite", choices=VALID_SUITES, default="all")
     p = sub.add_parser("retrieval-eval")
     p.add_argument("--backend")
     p.add_argument("--labels", type=Path)
@@ -358,19 +381,19 @@ def main():
     a = parser.parse_args()
     try:
         if a.command == "cases":
-            result = cases(a.out)
+            result = cases(a.out, suite=a.suite)
         elif a.command == "record":
             result = {"added": append_run(a.log, json.loads(a.file.read_text(encoding="utf-8")))}
         elif a.command == "review":
             metadata = json.loads(a.metadata.read_text(encoding="utf-8")) if a.metadata else None
             result = review(a.log, a.run_id, a.reviewer, a.human_s, a.accept, a.reject, metadata)
         elif a.command == "compare":
-            result = compare(read_runs(a.log), a.backend, a.baseline, a.candidate)
+            result = compare(read_runs(a.log), a.backend, a.baseline, a.candidate, suite=a.suite)
         elif a.command == "retrieval-eval":
             labels = json.loads(a.labels.read_text(encoding="utf-8")) if a.labels else None
             result = retrieval_eval(read_runs(a.log), a.backend, labels)
         elif a.command == "report":
-            result = report(read_runs(a.log), a.backend)
+            result = report(read_runs(a.log), a.backend, suite=a.suite)
         else:
             result = search(read_runs(a.log), a.situation, a.difficulty, a.backend)
     except (ValueError, OSError) as exc:
